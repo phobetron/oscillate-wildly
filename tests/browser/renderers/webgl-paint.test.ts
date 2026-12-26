@@ -46,6 +46,28 @@ test('deposited circular paint retains its plane through rotation and recovery',
   });
 });
 
+test('a camera callback reprojects the retained stroke with the new brush sample', async ({ page }) => {
+  await page.evaluate(() => {
+    const { fixture } = window.webglHarness;
+    const bounds = { minX: -1, maxX: 1, minY: -1, maxY: 1 };
+    const red = [255, 0, 0, 255];
+    const blank = [0, 0, 0, 0];
+    const paint = fixture([{ pose: { x: -0.6 } }, { pose: { x: -0.2 } }], {
+      accumulate: false,
+      paint: true,
+      camera: ({ elapsedSeconds }) => ({
+        position: { x: 0, y: 0, z: elapsedSeconds === 0 ? 5 : -5 }, bounds, near: 1, far: 9,
+      }),
+    });
+    paint.pixel(20, 50, red, 'The first sample uses the initial camera');
+    paint.advance(1);
+    paint.pixel(80, 50, red, 'The first sample is reprojected in the second camera');
+    paint.pixel(70, 56, red, 'The retained stroke connects to the new sample');
+    paint.pixel(60, 50, red, 'The new sample uses the second camera');
+    paint.pixel(20, 50, blank, 'No paint is left in the initial projection');
+  });
+});
+
 test('a single dab consumes the paint budget and retains its plane', async ({ page }) => {
   await page.evaluate(async () => {
     const { fixture, check } = window.webglHarness;

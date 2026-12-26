@@ -73,7 +73,9 @@ const spatial = animateWebGL(canvas, createLissajousMotion(), {
 
 `OrthographicCamera` requires `position` and `bounds`. Its defaults are `target: { x: 0, y: 0, z: 0 }`, `up: { x: 0, y: 1, z: 0 }`, `near: 0.1`, and `far: 100`. All camera coordinates must be finite. Bounds must have finite, positive width and height. Near must be finite and nonnegative; far must be finite and greater than near. Position and target must differ, and up must form a nondegenerate basis with the view direction. Camera up points toward the screen's top; view-plane bounds use positive Y downward. `framing.bounds` overrides camera bounds.
 
-Camera settings are copied on creation and `setCamera()`. Mutating the supplied object does not update the view. Projection does not automatically fit the 3D trajectory: select bounds and clipping distances that contain your motion. `projectOrthographic(pose, viewport, camera, framing?)` is also exported from the root and `/core` for projection without WebGL; it returns CSS-pixel coordinates and unclamped `visibilityDepth`.
+Fixed camera settings are copied on creation and `setCamera()`. Mutating the supplied object does not update the view. For an animated camera, supply `camera: (frame) => cameraSettings` and use `frame.elapsedSeconds` to derive a view from motion time. The callback receives the shared `Frame<State>` before WebGL projection. Its result is copied and validated once per fresh render, including the initial still frame and presentation updates such as resize. The same view applies to current and retained geometry. Lighting-only redraws and context replays use the last rendered camera.
+
+Projection does not automatically fit the 3D trajectory: select bounds and clipping distances that contain your motion. `projectOrthographic(pose, viewport, camera, framing?)` is also exported from the root and `/core` for projection without WebGL; it returns CSS-pixel coordinates and unclamped `visibilityDepth`.
 
 ## Options and appearance
 
@@ -87,7 +89,7 @@ Camera settings are copied on creation and `setCamera()`. Mutating the supplied 
 | `offscreen` | `true` | Suspends work when the target is outside the viewport. |
 | `platform` | Browser platform | Injects runtime services, primarily for tests or another host. |
 | `marker` | `{}` | Appearance object or `(frame) => appearance \| null`. Callback `null` skips the marker or lifts the paint brush. |
-| `camera` | Omitted | Orthographic camera; omission selects planar projection. |
+| `camera` | Omitted | Orthographic camera object or `(frame) => camera`. Omission selects planar projection. |
 | `position` | Motion pose | `(frame) => ({ x, y, z })` selects coordinates. |
 | `visibilityDepth` | `0.5` | Finite planar number or `(frame) => number`; `0` is near and `1` is far. Outside that interval drawing is clipped. Camera mode ignores this option and derives clipping depth from position. |
 | `trail` | `false` | `true` or `{ maxSamples?, width?, color? }`; defaults are `128` samples and full width `1` CSS pixel. Color follows the current marker, or red when skipped. |
@@ -162,7 +164,7 @@ Shading applies to current and retained geometry without changing stored colors.
 | `setMarkerScale(options)` | Updates the size cue without restarting motion. Earlier accumulated sizes and deposited paint remain; the current accumulated sample can update, and paint changes affect future deposits. |
 | `dispose()` | Removes listeners/observers and deletes live GPU resources. |
 | `clear()` | Discards history and presents an empty transparent drawing immediately without resetting motion. The next render can draw again; after clearing a full paint budget, call `resume()` to continue. |
-| `setCamera(camera \| undefined)` | Copies and validates a new camera, then reprojects retained drawing; `undefined` returns to planar mode. |
+| `setCamera(camera \| undefined)` | Replaces the current camera or callback with a fixed camera, copies and validates it, and reprojects retained drawing. `undefined` selects planar projection. |
 | `setLighting(lighting)` | Replaces shading and redraws the cached scene without invoking application callbacks, adding samples, or changing time/pause. After `clear()`, lighting changes keep the drawing empty. |
 | `isPaintFull()` | Reports a full retained paint budget; false outside paint mode. Full does not imply paused in trim mode. |
 

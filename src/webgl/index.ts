@@ -60,8 +60,8 @@ export interface AnimateWebGLOptions<State> {
   readonly trail?: boolean | WebGLTrailOptions;
   /** Opaque marker appearance, evaluated with the current projected frame. null skips drawing. */
   readonly marker?: WebGLMarkerOptions | ((frame: WebGLFrame<State>) => WebGLMarkerOptions | null);
-  /** Fixed orthographic camera. Omit for the existing planar framing. */
-  readonly camera?: OrthographicCamera;
+  /** Fixed camera or callback evaluated once per fresh render before WebGL projection. Omit for planar framing. */
+  readonly camera?: OrthographicCamera | ((frame: Frame<State>) => OrthographicCamera);
   /** Select model coordinates without changing the motion's legacy planar pose. */
   readonly position?: (frame: Frame<State>) => Point3D;
   /** Planar visibility depth in [0, 1], independent of pose.depth. Defaults to 0.5. Camera mode derives it from position. */
@@ -74,14 +74,13 @@ export interface WebGLController extends Controller {
   isPaintFull(): boolean;
   /** Clear all drawing and retained history immediately, without resetting or redrawing the motion. */
   clear(): void;
-  /** Reproject all retained drawing without changing motion/pause. undefined returns to planar mode. */
+  /** Replace the camera or callback and reproject retained drawing without changing motion/pause. undefined selects planar mode. */
   setCamera(camera: OrthographicCamera | undefined): void;
   /** Replace shading and redraw retained geometry without changing motion, samples, or pause state. true restores defaults; objects are snapshotted. */
   setLighting(lighting: boolean | WebGLLightingOptions): void;
 }
 
-const snapshotCamera = (camera: OrthographicCamera | undefined): OrthographicCamera | undefined => {
-  if (!camera) return undefined;
+const snapshotCamera = (camera: OrthographicCamera): OrthographicCamera => {
   validateOrthographicCamera(camera);
   return {
     ...camera,
@@ -145,7 +144,7 @@ export const animateWebGL = <State>(
   let previousMarker: WebGLMarker | undefined;
   let markerRendererNeedsRestore = true;
   let redrawDrawing: (() => void) | undefined;
-  let lastDrawInput: { pose: Pose; planarDepth: number; marker: WebGLMarkerOptions | null } | undefined;
+  let lastDrawInput: { camera: OrthographicCamera | undefined; pose: Pose; planarDepth: number; marker: WebGLMarkerOptions | null } | undefined;
   let restoring = false;
   let drawingCleared = false;
   if (trail) {
@@ -164,7 +163,8 @@ export const animateWebGL = <State>(
     lastDrawInput = undefined;
     drawingCleared = false;
   };
-  let camera = snapshotCamera(options.camera);
+  const initialCamera = options.camera;
+  let cameraOption = initialCamera && typeof initialCamera !== 'function' ? snapshotCamera(initialCamera) : initialCamera;
   let framing = options.framing ?? {};
   let lighting = resolveWebGLLighting(options.lighting === undefined ? false : options.lighting);
   const gl = canvas.getContext('webgl', { alpha: true, depth: true, antialias: false });
@@ -264,6 +264,9 @@ export const animateWebGL = <State>(
           return;
         }
         const replay = restoring ? lastDrawInput : undefined;
+        const camera = typeof cameraOption === 'function'
+          ? replay ? replay.camera : snapshotCamera(cameraOption(frame))
+          : cameraOption;
         const pose = replay ? replay.pose : options.position ? { ...frame.pose, ...options.position(frame) } : frame.pose;
         const planarDepth = replay ? replay.planarDepth : camera ? 0.5 : typeof options.visibilityDepth === 'function'
           ? options.visibilityDepth(frame)
@@ -420,7 +423,7 @@ export const animateWebGL = <State>(
           resized = false;
         };
         draw();
-        lastDrawInput = { pose: { ...pose }, planarDepth, marker };
+        lastDrawInput = { camera, pose: { ...pose }, planarDepth, marker };
         drawingCleared = false;
         redrawDrawing = draw;
       },
@@ -445,10 +448,10 @@ export const animateWebGL = <State>(
     },
     setCamera(nextCamera) {
       if (disposed) return;
-      const previous = camera;
-      camera = snapshotCamera(nextCamera);
+      const previous = cameraOption;
+      cameraOption = nextCamera ? snapshotCamera(nextCamera) : undefined;
       try { runtime.setFraming(framing); }
-      catch (error) { camera = previous; throw error; }
+      catch (error) { cameraOption = previous; throw error; }
     },
     setLighting(value) {
       if (disposed) return;

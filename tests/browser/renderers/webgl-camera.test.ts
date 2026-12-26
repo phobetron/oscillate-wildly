@@ -67,6 +67,79 @@ test('camera rotation reverses retained marker occlusion', async ({ page }) => {
   });
 });
 
+test('a camera callback projects the current and retained markers in one draw', async ({ page }) => {
+  await page.evaluate(async () => {
+    const { fixture, check } = window.webglHarness;
+    const bounds = { minX: -1, maxX: 1, minY: -1, maxY: 1 };
+    const red = [255, 0, 0, 255];
+    const green = [0, 255, 0, 255];
+    const blank = [0, 0, 0, 0];
+    const camera = { position: { x: 0, y: 0, z: 5 }, bounds, near: 1, far: 9 };
+    const elapsed: number[] = [];
+    const rotating = fixture([
+      { pose: { x: -0.5 } },
+      { pose: { x: -0.5, y: -0.5 }, marker: { color: [0, 1, 0] } },
+    ], {
+      camera(frame) {
+        elapsed.push(frame.elapsedSeconds);
+        camera.position.z = frame.elapsedSeconds === 0 ? 5 : -5;
+        return camera;
+      },
+    });
+    const clear = rotating.gl.clear.bind(rotating.gl);
+    let clears = 0;
+    rotating.gl.clear = (mask) => { clears += 1; clear(mask); };
+    rotating.pixel(25, 50, red, 'The initial still frame uses the camera callback');
+    rotating.advance(1);
+    rotating.pixel(75, 50, red, 'The retained marker moves with the current camera');
+    rotating.pixel(75, 75, green, 'The current marker uses the same camera');
+    rotating.pixel(25, 50, blank, 'The old projection is cleared in the same frame');
+    await Promise.resolve();
+    check(elapsed.length === 2 && elapsed[0] === 0 && elapsed[1] === rotating.sampledTime, 'The camera callback runs once per render at the current motion time');
+    check(clears === 1, 'The frame presents one scene without a follow-up camera redraw');
+    rotating.controller.setCamera({ ...camera, position: { x: 0, y: 0, z: 5 } });
+    rotating.pixel(25, 50, red, 'A fixed camera immediately replaces the callback');
+    rotating.advance(1);
+    rotating.controller.setCamera(undefined);
+    rotating.advance(1);
+    rotating.pixel(25, 25, green, 'Removing the fixed camera selects planar projection');
+    check(elapsed.length === 2, 'The callback stays disabled after camera overrides');
+  });
+});
+
+test('camera callback results are validated and captured for redraw and recovery', async ({ page }) => {
+  await page.evaluate(async () => {
+    const { fixture, lose, check } = window.webglHarness;
+    const bounds = { minX: -1, maxX: 1, minY: -1, maxY: 1 };
+    const red = [255, 0, 0, 255];
+    const camera = { position: { x: 0, y: 0, z: 5 }, bounds, near: 1, far: 9 };
+    let calls = 0;
+    const retained = fixture([{ pose: { x: -0.5 } }], {
+      camera() { calls += 1; return camera; },
+    });
+    camera.position.z = 0;
+    let error: unknown;
+    try { retained.controller.setFraming({ fit: 'stretch' }); }
+    catch (caught) { error = caught; }
+    check(error instanceof RangeError && calls === 2, 'Each fresh camera result is validated before drawing');
+    retained.pixel(25, 50, red, 'An invalid camera leaves the last frame intact');
+    retained.controller.setLighting(false);
+    retained.pixel(25, 50, red, 'Lighting redraw uses the captured camera');
+    const restore = await lose(retained);
+    retained.controller.setLighting(false);
+    await restore();
+    retained.pixel(25, 50, red, 'Context restoration uses the captured camera');
+    check(calls === 2, 'Lighting redraw and context replay do not invoke the camera callback');
+    const restoreAfterOverride = await lose(retained);
+    retained.canvas.width = 0;
+    retained.controller.setCamera({ ...camera, position: { x: 0, y: 0, z: -5 } });
+    retained.canvas.width = 100;
+    await restoreAfterOverride();
+    retained.pixel(75, 50, red, 'A fixed camera selected while unavailable takes effect on recovery');
+    check(calls === 2, 'The camera override remains active after recovery');
+  });
+});
+
 test('bounded marker history keeps sampled styles across camera rotation', async ({ page }) => {
   await page.evaluate(async () => {
     const { fixture } = window.webglHarness;
