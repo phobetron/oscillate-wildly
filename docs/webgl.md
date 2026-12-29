@@ -116,6 +116,20 @@ Callback `null`, zero radius, and motion path discontinuities lift the brush. Th
 
 To paint instead of a trail, replace the spatial example's `trail` option with `paint: { maxSamples: 12000, limitBehavior: "pause" }`. Do not enable both options.
 
+### Paint-only entry point
+
+Import `animateWebGLPaint` from `oscillate-wildly/webgl/paint` when a canvas only uses ribbon paint. It uses the same camera, lighting, brush, and controller as `animateWebGL` with paint enabled. The entry lets a bundler leave the trail and accumulated-marker implementations out of the paint chunk. It supports the `pause` and `trim-oldest` budget policies. Omit `paint` to use the default limit of 12000 samples and the pause policy.
+
+```ts
+import { animateWebGLPaint } from "oscillate-wildly/webgl/paint";
+
+const painted = animateWebGLPaint(canvas, motion, {
+  camera,
+  lighting: true,
+  paint: { maxSamples: 12000, limitBehavior: "trim-oldest" },
+});
+```
+
 ## Lighting
 
 Lighting is disabled by default and preserves base RGB colors. `true` or `{}` enables the defaults below. Each options object replaces the complete configuration; omitted nested fields resolve to defaults. Lighting options and tuples are copied on creation and `setLighting()`.

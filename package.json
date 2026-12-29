@@ -1,6 +1,6 @@
 {
   "name": "oscillate-wildly",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Animated oscillators, parametric curves, and attractors for the web.",
   "type": "module",
   "license": "MIT",
@@ -66,6 +66,10 @@
     "./webgl": {
       "types": "./dist/webgl/index.d.ts",
       "import": "./dist/webgl/index.js"
+    },
+    "./webgl/paint": {
+      "types": "./dist/webgl/paint.d.ts",
+      "import": "./dist/webgl/paint.js"
     },
     "./dom": {
       "types": "./dist/dom/index.d.ts",

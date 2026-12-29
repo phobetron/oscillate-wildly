@@ -32,6 +32,7 @@ export interface BrowserFixture {
 }
 export type FixtureOptions = AnimateWebGLOptions<FixtureSample> & {
   withoutDerivatives?: boolean;
+  paintOnly?: boolean;
 };
 interface WebGLHarness {
   fixture(samples: FixtureSample[], options?: FixtureOptions, motion?: MotionSource<FixtureSample>): BrowserFixture;
@@ -48,6 +49,7 @@ declare global {
 /** Install a real GPU fixture with a deterministic runtime clock in the current document. */
 export async function installWebGLHarness(): Promise<void> {
   const { animateWebGL } = await import('/lib/webgl/index.js' as string) as typeof import('../../../src/webgl/index.ts');
+  const { animateWebGLPaint } = await import('/lib/webgl/paint.js' as string) as typeof import('../../../src/webgl/paint.ts');
   const { createHelixMotion } = await import('/lib/motions/helix.js' as string) as typeof import('../../../src/motions/helix.ts');
   const bounds = { minX: -1, maxX: 1, minY: -1, maxY: 1 };
   const check = (condition: unknown, message: string): void => {
@@ -91,7 +93,8 @@ export async function installWebGLHarness(): Promise<void> {
       const getExtension = context.getExtension.bind(context);
       context.getExtension = (name) => name === 'OES_standard_derivatives' ? null : getExtension(name);
     }
-    const controller = animateWebGL(canvas, source, {
+    const adapter = options.paintOnly ? animateWebGLPaint : animateWebGL;
+    const controller = adapter(canvas, source, {
       autoplay: false, offscreen: false, accumulate: true,
       framing: { fit: 'stretch', padding: 0 }, platform,
       visibilityDepth: ({ state }) => state.visibilityDepth ?? 0.5,

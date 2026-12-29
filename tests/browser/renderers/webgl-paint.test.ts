@@ -117,55 +117,57 @@ test('pause limit preserves paint and prevents further motion', async ({ page })
   });
 });
 
-test('rolling paint trims old geometry and preserves its caps after recovery', async ({ page }) => {
-  await page.evaluate(async () => {
-    const { fixture, lose, check } = window.webglHarness;
-    const bounds = { minX: -1, maxX: 1, minY: -1, maxY: 1 };
-    const red = [255, 0, 0, 255];
-    const blank = [0, 0, 0, 0];
-    const camera = { position: { x: 0, y: 0, z: 5 }, bounds, near: 1, far: 9 };
-    const ribbonCamera = { ...camera, position: { x: 0, y: -5, z: 0 }, up: { x: 0, y: 0, z: 1 } };
-    const brush: WebGLMarkerOptions = { shape: 'circle', radius: 10 };
-    const rollingPaint = fixture([
-      { pose: { x: -0.8 }, marker: brush }, { pose: { x: -0.4 }, marker: brush },
-      { pose: { x: 0 }, marker: brush }, { pose: { x: 0.4 }, marker: brush },
-      { pose: { x: 0.8 }, marker: brush },
-    ], { camera: ribbonCamera, accumulate: false, paint: { maxSamples: 3, limitBehavior: 'trim-oldest' as const } });
-    rollingPaint.advance(1);
-    rollingPaint.advance(2);
-    rollingPaint.advance(3);
-    rollingPaint.pixel(10, 50, blank, 'Rolling paint discards its evicted beginning');
-    rollingPaint.pixel(24, 50, red, 'The new trailing endpoint has its rounded brush cap');
-    rollingPaint.pixel(22, 59, blank, 'The new trailing endpoint discards circular cap corners');
-    rollingPaint.pixel(50, 50, red, 'Rolling paint preserves its connected body after wrapping');
-    rollingPaint.advance(4);
-    rollingPaint.pixel(30, 50, blank, 'Each new sample trims from the tail end');
-    rollingPaint.pixel(43, 50, red, 'The rounded trailing cap advances with the retained surface');
-    rollingPaint.pixel(47, 57, red, 'Only the endpoint has a cap; retained surface stays smooth');
-    rollingPaint.pixel(80, 50, red, 'The latest paint survives multiple wraps');
-    check(rollingPaint.controller.isPaintFull(), 'Rolling brush should report its filled retention budget');
-    rollingPaint.controller.resume();
-    check(!rollingPaint.controller.isPaused() && rollingPaint.scheduled === 1, 'A full rolling brush should resume');
-    rollingPaint.controller.pause();
-    const rollingFlat = rollingPaint.rgba(50, 50);
-    rollingPaint.controller.setLighting(true);
-    check(rollingPaint.rgba(50, 50)[3] === 255, 'Rolling tail caps retain lighting coverage');
-    rollingPaint.controller.setLighting(false);
-    check(rollingPaint.rgba(50, 50).every((value, channel) => value === rollingFlat[channel]), 'Lighting redraw does not age rolling paint');
-    rollingPaint.controller.setCamera(camera);
-    rollingPaint.pixel(50, 50, blank, 'Rolling caps keep their world-space orientation');
-    rollingPaint.controller.setCamera(ribbonCamera);
-    rollingPaint.pixel(43, 50, red, 'Camera round trip restores rolling paint');
-    const restoreRolling = await lose(rollingPaint);
-    await restoreRolling();
-    rollingPaint.pixel(30, 50, blank, 'Context recovery does not resurrect evicted paint');
-    rollingPaint.pixel(43, 50, red, 'Context recovery restores the rolling tail cap');
-    rollingPaint.controller.clear();
-    rollingPaint.pixel(80, 50, blank, 'Clear removes rolling paint');
-    check(!rollingPaint.controller.isPaintFull(), 'Clear resets rolling capacity state');
-    rollingPaint.dispose();
+for (const entry of ['general WebGL', 'paint-only WebGL']) {
+  test(`${entry} trims old paint and preserves its caps after recovery`, async ({ page }) => {
+    await page.evaluate(async (paintOnly) => {
+      const { fixture, lose, check } = window.webglHarness;
+      const bounds = { minX: -1, maxX: 1, minY: -1, maxY: 1 };
+      const red = [255, 0, 0, 255];
+      const blank = [0, 0, 0, 0];
+      const camera = { position: { x: 0, y: 0, z: 5 }, bounds, near: 1, far: 9 };
+      const ribbonCamera = { ...camera, position: { x: 0, y: -5, z: 0 }, up: { x: 0, y: 0, z: 1 } };
+      const brush: WebGLMarkerOptions = { shape: 'circle', radius: 10 };
+      const rollingPaint = fixture([
+        { pose: { x: -0.8 }, marker: brush }, { pose: { x: -0.4 }, marker: brush },
+        { pose: { x: 0 }, marker: brush }, { pose: { x: 0.4 }, marker: brush },
+        { pose: { x: 0.8 }, marker: brush },
+      ], { camera: ribbonCamera, accumulate: false, paintOnly, paint: { maxSamples: 3, limitBehavior: 'trim-oldest' as const } });
+      rollingPaint.advance(1);
+      rollingPaint.advance(2);
+      rollingPaint.advance(3);
+      rollingPaint.pixel(10, 50, blank, 'Rolling paint discards its evicted beginning');
+      rollingPaint.pixel(24, 50, red, 'The new trailing endpoint has its rounded brush cap');
+      rollingPaint.pixel(22, 59, blank, 'The new trailing endpoint discards circular cap corners');
+      rollingPaint.pixel(50, 50, red, 'Rolling paint preserves its connected body after wrapping');
+      rollingPaint.advance(4);
+      rollingPaint.pixel(30, 50, blank, 'Each new sample trims from the tail end');
+      rollingPaint.pixel(43, 50, red, 'The rounded trailing cap advances with the retained surface');
+      rollingPaint.pixel(47, 57, red, 'Only the endpoint has a cap; retained surface stays smooth');
+      rollingPaint.pixel(80, 50, red, 'The latest paint survives multiple wraps');
+      check(rollingPaint.controller.isPaintFull(), 'Rolling brush should report its filled retention budget');
+      rollingPaint.controller.resume();
+      check(!rollingPaint.controller.isPaused() && rollingPaint.scheduled === 1, 'A full rolling brush should resume');
+      rollingPaint.controller.pause();
+      const rollingFlat = rollingPaint.rgba(50, 50);
+      rollingPaint.controller.setLighting(true);
+      check(rollingPaint.rgba(50, 50)[3] === 255, 'Rolling tail caps retain lighting coverage');
+      rollingPaint.controller.setLighting(false);
+      check(rollingPaint.rgba(50, 50).every((value, channel) => value === rollingFlat[channel]), 'Lighting redraw does not age rolling paint');
+      rollingPaint.controller.setCamera(camera);
+      rollingPaint.pixel(50, 50, blank, 'Rolling caps keep their world-space orientation');
+      rollingPaint.controller.setCamera(ribbonCamera);
+      rollingPaint.pixel(43, 50, red, 'Camera round trip restores rolling paint');
+      const restoreRolling = await lose(rollingPaint);
+      await restoreRolling();
+      rollingPaint.pixel(30, 50, blank, 'Context recovery does not resurrect evicted paint');
+      rollingPaint.pixel(43, 50, red, 'Context recovery restores the rolling tail cap');
+      rollingPaint.controller.clear();
+      rollingPaint.pixel(80, 50, blank, 'Clear removes rolling paint');
+      check(!rollingPaint.controller.isPaintFull(), 'Clear resets rolling capacity state');
+      rollingPaint.dispose();
+    }, entry === 'paint-only WebGL');
   });
-});
+}
 
 test('rolling paint preserves gaps where the brush is lifted', async ({ page }) => {
   await page.evaluate(async () => {
