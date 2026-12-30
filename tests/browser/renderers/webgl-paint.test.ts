@@ -11,6 +11,22 @@ test.afterEach(async ({ page }) => {
   await page.evaluate(() => window.webglHarness?.disposeAll());
 });
 
+test('initial paint trims to the newest connected samples before the first presentation', async ({ page }) => {
+  await page.evaluate(() => {
+    const { fixture, check } = window.webglHarness;
+    const paint = fixture([{}], {
+      paintOnly: true, paint: { initialSteps: 4, maxSamples: 3, limitBehavior: 'trim-oldest' },
+      position: ({ elapsedSeconds }) => ({ x: -0.8 + elapsedSeconds * 48, y: 0, z: 0 }),
+    });
+    check(paint.sampledTime === 4 / 120 && paint.scheduled === 0, 'Initial steps run while paused');
+    paint.pixel(10, 50, [0, 0, 0, 0], 'The oldest starting dab has expired');
+    paint.pixel(30, 50, [0, 0, 0, 0], 'No connector remains from evicted samples');
+    paint.pixel(45, 50, [255, 0, 0, 255], 'The oldest retained sample has a starting cap');
+    paint.pixel(60, 50, [255, 0, 0, 255], 'Retained samples are connected');
+    paint.pixel(95, 50, [255, 0, 0, 255], 'The last initial step has a leading cap');
+  });
+});
+
 test('deposited circular paint retains its plane through rotation and recovery', async ({ page }) => {
   await page.evaluate(async () => {
     const { fixture, lose } = window.webglHarness;

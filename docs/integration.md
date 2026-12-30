@@ -1,6 +1,6 @@
 # Integrating DOM, Canvas 2D, and SVG
 
-This guide is for applications mounting animations into existing browser elements. It describes the consumer API in package version 1.8.0. Install the package and configure a TypeScript-capable ESM bundler as shown in the [README](../README.md). The snippets below are TypeScript modules; run their mount functions after the corresponding markup exists and retain the returned cleanup function for unmounting. See [motions](./motions.md) for source selection and [WebGL](./webgl.md) for GPU rendering.
+This guide is for applications mounting animations into existing browser elements. It describes the consumer API in package version 1.9.0. Install the package and configure a TypeScript-capable ESM bundler as shown in the [README](../README.md). The snippets below are TypeScript modules; run their mount functions after the corresponding markup exists and retain the returned cleanup function for unmounting. See [motions](./motions.md) for source selection and [WebGL](./webgl.md) for GPU rendering.
 
 ## Ownership and client lifecycle
 

@@ -1,11 +1,93 @@
 import { PAINT_CAP_OFFSET, PAINT_SLOT_FLOATS, PAINT_VERTEX_COMPONENTS, NORMAL_SLOT_FLOATS, paintStrip } from './geometry';
 import { describe, expect, it } from '@rstest/core';
 import { animateWebGL } from '../../../src/webgl';
+import { animateWebGLPaint } from '../../../src/webgl/paint';
+import { createLorenzMotion } from '../../../src/motions/lorenz';
 import { createHelixMotion, type HelixState } from '../../../src/motions/helix';
 
 import { fakeGL, Platform, Canvas, source, camera, loss, restore, uploadedTrail } from './fixtures';
 
 describe('WebGL paint', () => {
+  it('paints from an advanced Lorenz seed with one upload and continues from its exact endpoint', () => {
+    const gl = fakeGL();
+    const platform = new Platform();
+    const motion = createLorenzMotion();
+    const reference = createLorenzMotion();
+    for (let i = 0; i < 200; i++) motion.step(1 / 120);
+    const start = motion.snapshot();
+    for (let i = 0; i < 1400; i++) reference.step(1 / 120);
+    const samples: { time: number; x: number }[] = [];
+    const controller = animateWebGLPaint(new Canvas(gl.value).asElement(), motion, {
+      platform, autoplay: false, paint: { initialSteps: 1200, limitBehavior: 'trim-oldest' },
+      marker({ elapsedSeconds, pose }) {
+        samples.push({ time: elapsedSeconds, x: pose.x });
+        return { radius: 3 };
+      },
+    });
+    expect(samples).toHaveLength(1201);
+    expect(samples[0]).toEqual({ time: 0, x: start.pose.x });
+    expect(samples.at(-1)).toEqual({ time: 10, x: reference.snapshot().pose.x });
+    expect(motion.snapshot()).toEqual(reference.snapshot());
+    expect(gl.count('bufferSubData')).toBe(2); // One upload each for positions and normals.
+    expect(gl.count('drawArrays')).toBe(2); // Ribbon and presentation.
+    expect(platform.callbacks.size).toBe(0);
+    controller.resume();
+    platform.fire(0);
+    platform.fire(4);
+    expect(samples.at(-1)?.x).toBe(reference.snapshot().pose.x);
+    platform.fire(12);
+    reference.step(1 / 120);
+    expect(motion.snapshot()).toEqual(reference.snapshot());
+    expect(samples.at(-1)?.time).toBeCloseTo(10.012);
+    controller.dispose();
+  });
+
+  it('waits for the first drawable view, repeats initial steps only on reset and honors brush lifts at the limit', () => {
+    const gl = fakeGL();
+    const platform = new Platform();
+    const canvas = new Canvas(gl.value);
+    canvas.cssWidth = 0;
+    const times: number[] = [];
+    let limits = 0;
+    const controller = animateWebGL(canvas.asElement(), source(), {
+      platform, paint: { initialSteps: 10, maxSamples: 3 },
+      marker({ elapsedSeconds }) {
+        times.push(elapsedSeconds);
+        return elapsedSeconds === 1 / 120 ? null : {};
+      },
+      onPaintLimit() { limits++; },
+    });
+    expect(times).toEqual([]);
+    canvas.cssWidth = 200;
+    platform.resize?.();
+    expect(times).toEqual([0, 1 / 120, 2 / 120, 3 / 120]);
+    expect(limits).toBe(1);
+    expect(controller.isPaused()).toBe(true);
+    expect(controller.isPaintFull()).toBe(true);
+    times.length = 0;
+    controller.setCamera(camera);
+    loss(canvas, gl); restore(canvas, gl);
+    controller.clear();
+    controller.setFraming({ fit: 'stretch' });
+    expect(times).toEqual([3 / 120, 3 / 120]);
+    expect(controller.isPaintFull()).toBe(false);
+    times.length = 0;
+    controller.reset();
+    expect(times).toEqual([0, 1 / 120, 2 / 120, 3 / 120]);
+    expect(limits).toBe(2);
+    controller.dispose();
+  });
+
+  it('rejects invalid initial step counts before allocating WebGL resources', () => {
+    const gl = fakeGL();
+    for (const initialSteps of [-1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => animateWebGLPaint(new Canvas(gl.value).asElement(), source(), {
+        platform: new Platform(), paint: { initialSteps },
+      })).toThrow(/initialSteps/);
+    }
+    expect(gl.count('createProgram')).toBe(0);
+  });
+
   it.each([
     ['planar pause at limit', 'pause', false],
     ['spatial pause at limit', 'pause', true],

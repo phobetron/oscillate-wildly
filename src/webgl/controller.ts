@@ -62,6 +62,7 @@ interface DrawingSurface<State> {
 
 /** Retained CPU state stays alive while its drawing surface is recreated on context restore. */
 export interface WebGLDrawing<State> {
+  readonly initialSteps?: number;
   attach(renderer: Renderer): DrawingSurface<State>;
   clear(): void;
   isPaintFull?(): boolean;
@@ -114,6 +115,7 @@ export const animateWebGLDrawing = <State>(
   let lastDrawInput: { camera: OrthographicCamera | undefined; pose: Pose; planarDepth: number; marker: WebGLMarkerOptions | null } | undefined;
   let restoring = false;
   let drawingCleared = false;
+  let pendingSteps = drawing?.initialSteps ?? 0;
   const clearHistory = (): void => {
     drawing?.clear();
     redrawDrawing = undefined;
@@ -168,7 +170,10 @@ export const animateWebGLDrawing = <State>(
       autoplay: options.autoplay,
       offscreen: options.offscreen ?? true,
       platform: options.platform,
-      onReset: clearHistory,
+      onReset() {
+        clearHistory();
+        pendingSteps = drawing?.initialSteps ?? 0;
+      },
       onDispose: cleanup,
       observeAvailability(notify) {
         const onLost = (event: Event): void => {
@@ -213,7 +218,7 @@ export const animateWebGLDrawing = <State>(
           stopDimensions();
         };
       },
-      render(frame) {
+      render(frame, advance) {
         if (lost || !renderer) {
           // An explicit presentation update while unavailable must be applied
           // on recovery. Lighting-only updates bypass this render callback.
@@ -228,34 +233,48 @@ export const animateWebGLDrawing = <State>(
           return;
         }
         const replay = restoring ? lastDrawInput : undefined;
-        const camera = typeof cameraOption === 'function'
-          ? replay ? replay.camera : snapshotCamera(cameraOption(frame))
-          : cameraOption;
-        const pose = replay ? replay.pose : options.position ? { ...frame.pose, ...options.position(frame) } : frame.pose;
-        const planarDepth = replay ? replay.planarDepth : camera ? 0.5 : typeof options.visibilityDepth === 'function'
-          ? options.visibilityDepth(frame)
-          : options.visibilityDepth ?? 0.5;
-        const project = (point: Pose): WebGLProjectedPose => camera
-          ? projectOrthographic(point, frame.viewport, camera, framing)
-          : { ...frame.project(point), visibilityDepth: planarDepth };
-        const position = project(pose);
-        const webglFrame: WebGLFrame<State> = { ...frame, pose, position, project };
-        const scaleX = Math.abs(position.scaleX);
-        const scaleY = Math.abs(position.scaleY);
-        const viewScale: readonly [number, number, number] = [
-          scaleX > 0 ? frame.viewport.width / canvas.width / scaleX : 1,
-          scaleY > 0 ? frame.viewport.height / canvas.height / scaleY : 1,
-          camera ? (camera.far ?? 100) - (camera.near ?? 0.1) : 1,
-        ];
-        // Validate the view before changing retained samples or their buffers.
-        let resized = renderer.resize(canvas.width, canvas.height);
-        renderer.setLighting(lighting, viewScale, lightingDirectionInView(lighting, camera));
-        const appearance = replay ? replay.marker : typeof options.marker === 'function' ? options.marker(webglFrame) : options.marker ?? {};
-        const marker: WebGLMarkerOptions | null = appearance === null ? null : {
-          ...appearance, color: appearance.color ? [...appearance.color] as [number, number, number] : undefined,
+        const target = renderer;
+        let resized = target.resize(canvas.width, canvas.height);
+        const prepare = (frame: Frame<State>) => {
+          const camera = typeof cameraOption === 'function'
+            ? replay ? replay.camera : snapshotCamera(cameraOption(frame))
+            : cameraOption;
+          const pose = replay ? replay.pose : options.position ? { ...frame.pose, ...options.position(frame) } : frame.pose;
+          const planarDepth = replay ? replay.planarDepth : camera ? 0.5 : typeof options.visibilityDepth === 'function'
+            ? options.visibilityDepth(frame)
+            : options.visibilityDepth ?? 0.5;
+          const project = (point: Pose): WebGLProjectedPose => camera
+            ? projectOrthographic(point, frame.viewport, camera, framing)
+            : { ...frame.project(point), visibilityDepth: planarDepth };
+          const position = project(pose);
+          const webglFrame: WebGLFrame<State> = { ...frame, pose, position, project };
+          const scaleX = Math.abs(position.scaleX);
+          const scaleY = Math.abs(position.scaleY);
+          const viewScale: readonly [number, number, number] = [
+            scaleX > 0 ? frame.viewport.width / canvas.width / scaleX : 1,
+            scaleY > 0 ? frame.viewport.height / canvas.height / scaleY : 1,
+            camera ? (camera.far ?? 100) - (camera.near ?? 0.1) : 1,
+          ];
+          // Validate the view before changing retained samples or their buffers.
+          target.setLighting(lighting, viewScale, lightingDirectionInView(lighting, camera));
+          const appearance = replay ? replay.marker : typeof options.marker === 'function' ? options.marker(webglFrame) : options.marker ?? {};
+          const marker: WebGLMarkerOptions | null = appearance === null ? null : {
+            ...appearance, color: appearance.color ? [...appearance.color] as [number, number, number] : undefined,
+          };
+          const input = { frame: webglFrame, marker, camera, planarDepth };
+          if (!replay) surface?.update(input, pause);
+          return { input, viewScale };
         };
-        const input = { frame: webglFrame, marker, camera, planarDepth };
-        if (!replay) surface?.update(input, pause);
+        // Build CPU geometry in the first drawable viewport. Only the final
+        // sample needs a GPU upload, lighting pass and presentation.
+        const steps = pendingSteps;
+        pendingSteps = 0;
+        let scene = prepare(frame);
+        for (let i = 0; advance && i < steps && !drawing?.isPaintPaused?.(); i++) {
+          scene = prepare(advance());
+        }
+        const { input, viewScale } = scene;
+        const { camera, planarDepth, marker } = input;
         // Lighting changes only redraw this scene: never evaluate application
         // callbacks again or deposit/replace any of its retained samples.
         const draw = () => {
@@ -269,7 +288,7 @@ export const animateWebGLDrawing = <State>(
           resized = false;
         };
         draw();
-        lastDrawInput = { camera, pose: { ...pose }, planarDepth, marker };
+        lastDrawInput = { camera, pose: { ...input.frame.pose }, planarDepth, marker };
         drawingCleared = false;
         redrawDrawing = draw;
       },
@@ -310,6 +329,7 @@ export const animateWebGLDrawing = <State>(
     clear() {
       if (disposed) return;
       clearHistory();
+      pendingSteps = 0;
       drawingCleared = true;
       if (lost || !renderer || canvas.width === 0 || canvas.height === 0) return;
       renderer.resize(canvas.width, canvas.height);

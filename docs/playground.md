@@ -69,12 +69,18 @@ oldest** keeps motion running and removes the oldest paint. Clearing replenishes
 the budget; resuming then continues at the existing motion time. Reset also
 restarts the motion.
 
+**Initial steps** adds fixed 1/120-second motion steps after the starting sample
+when ribbon paint starts or resets. The playground accepts 0 to 120,000 steps
+and defaults to 0. **Pause** stops the prefill when the sample budget fills.
+**Trim oldest** runs all the steps and keeps the newest samples.
+
 Paint retains its deposited positions, styles and surface orientation. Camera
 orbit reprojects it, so a surface can turn edge-on. Brush changes affect future
 paint; they do not recolor old deposits. Lighting shades the retained base colors
 without changing motion or adding samples. See the [WebGL reference](./webgl.md)
 for exact library options and limits.
 
-Changing a history mode or its sample budget remounts the example's animation.
-**Clear drawing** discards retained WebGL geometry without restarting time.
+Changing a history mode, its sample budget, or the initial steps remounts the
+example's animation and preserves a manual pause.
+**Clear drawing** discards retained WebGL geometry at the current motion time.
 **Pause**, **Reset**, and **Restore playground defaults** are separate actions.

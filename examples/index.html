@@ -85,6 +85,7 @@
                 <label id="path-control" class="check-label" data-renderers="canvas svg" data-analytic-only hidden><input id="show-path" type="checkbox" /> Show full path</label>
                 <label class="check-label" data-renderers="webgl"><input id="webgl-accumulate" type="checkbox" /> Accumulate drawing</label>
                 <label class="check-label" data-renderers="webgl"><input id="webgl-paint" type="checkbox" /> Paint ribbon</label>
+                <label id="paint-initial-steps-control" data-renderers="webgl" hidden>Initial steps <input id="paint-initial-steps" type="number" min="0" max="120000" step="1" value="0" required disabled aria-describedby="visual-note" /></label>
                 <label id="paint-limit-behavior-control" data-renderers="webgl" hidden>At sample limit
                   <select id="paint-limit-behavior"><option value="pause" selected>Pause</option><option value="trim-oldest">Trim oldest</option></select>
                 </label>

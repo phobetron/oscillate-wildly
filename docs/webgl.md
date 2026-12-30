@@ -73,7 +73,7 @@ const spatial = animateWebGL(canvas, createLissajousMotion(), {
 
 `OrthographicCamera` requires `position` and `bounds`. Its defaults are `target: { x: 0, y: 0, z: 0 }`, `up: { x: 0, y: 1, z: 0 }`, `near: 0.1`, and `far: 100`. All camera coordinates must be finite. Bounds must have finite, positive width and height. Near must be finite and nonnegative; far must be finite and greater than near. Position and target must differ, and up must form a nondegenerate basis with the view direction. Camera up points toward the screen's top; view-plane bounds use positive Y downward. `framing.bounds` overrides camera bounds.
 
-Fixed camera settings are copied on creation and `setCamera()`. Mutating the supplied object does not update the view. For an animated camera, supply `camera: (frame) => cameraSettings` and use `frame.elapsedSeconds` to derive a view from motion time. The callback receives the shared `Frame<State>` before WebGL projection. Its result is copied and validated once per fresh render, including the initial still frame and presentation updates such as resize. The same view applies to current and retained geometry. Lighting-only redraws and context replays use the last rendered camera.
+Fixed camera settings are copied on creation and `setCamera()`. Mutating the supplied object does not update the view. For an animated camera, supply `camera: (frame) => cameraSettings` and use `frame.elapsedSeconds` to derive a view from motion time. The callback receives the shared `Frame<State>` before WebGL projection. Its result is copied and validated for each initial paint sample and each fresh render, including presentation updates such as resize. The same view applies to current and retained geometry. Lighting-only redraws and context replays use the last rendered camera.
 
 Projection does not automatically fit the 3D trajectory: select bounds and clipping distances that contain your motion. `projectOrthographic(pose, viewport, camera, framing?)` is also exported from the root and `/core` for projection without WebGL; it returns CSS-pixel coordinates and unclamped `visibilityDepth`.
 
@@ -94,7 +94,7 @@ Projection does not automatically fit the 3D trajectory: select bounds and clipp
 | `visibilityDepth` | `0.5` | Finite planar number or `(frame) => number`; `0` is near and `1` is far. Outside that interval drawing is clipped. Camera mode ignores this option and derives clipping depth from position. |
 | `trail` | `false` | `true` or `{ maxSamples?, width?, color? }`; defaults are `128` samples and full width `1` CSS pixel. Color follows the current marker, or red when skipped. |
 | `accumulate` | `false` | `true` or `{ maxSamples? }`; retains sampled markers, default `12000`, expiring the oldest at capacity. |
-| `paint` | `false` | `true` or `{ maxSamples?, limitBehavior? }`; defaults are `12000` samples and `"pause"`. `"trim-oldest"` keeps running and expires earlier samples. |
+| `paint` | `false` | `true` or `{ initialSteps?, maxSamples?, limitBehavior? }`. Defaults to `0` initial steps, `12000` samples and `"pause"`. `"trim-oldest"` keeps running and expires earlier samples. |
 | `onPaintLimit` | Omitted | Callback invoked once when a new paint budget fills in pause mode. Clear/reset starts a new budget; trim mode never invokes it. |
 | `lighting` | `false` | `true` or an options object enables render-time shading. |
 
@@ -116,6 +116,16 @@ Callback `null`, zero radius, and motion path discontinuities lift the brush. Th
 
 To paint instead of a trail, replace the spatial example's `trail` option with `paint: { maxSamples: 12000, limitBehavior: "pause" }`. Do not enable both options.
 
+### Starting with a painted ribbon
+
+Set `paint.initialSteps` to a nonnegative safe integer. Both WebGL entry points paint the starting sample and then advance in fixed 1/120-second steps before presenting the first frame, even with `autoplay: false`. For example, `initialSteps: 1200` starts playback ten seconds into the motion. Stateful sources advance from their current snapshot. Analytic sources are sampled at the corresponding elapsed times. The default of `0` keeps the original starting sample alone.
+
+Initial painting runs synchronously once the canvas is drawable. Camera, position, planar depth and marker callbacks run as applicable for each sample. Only the completed drawing is presented. Large counts or expensive callbacks can delay the first frame.
+
+The starting sample counts toward `maxSamples` when it deposits paint. A lifted brush can advance without depositing a sample. In `"pause"` mode, filling the budget stops initial stepping immediately and can invoke `onPaintLimit` before the controller is returned. In `"trim-oldest"` mode, all steps run and the newest paint is retained.
+
+`reset()` repeats the initial steps from the source's reset state. `clear()` removes the paint and leaves motion time unchanged. Resizing, moving the camera and restoring a lost context preserve existing paint without repeating the steps.
+
 ### Paint-only entry point
 
 Import `animateWebGLPaint` from `oscillate-wildly/webgl/paint` when a canvas only uses ribbon paint. It uses the same camera, lighting, brush, and controller as `animateWebGL` with paint enabled. The entry lets a bundler leave the trail and accumulated-marker implementations out of the paint chunk. It supports the `pause` and `trim-oldest` budget policies. Omit `paint` to use the default limit of 12000 samples and the pause policy.
@@ -126,7 +136,7 @@ import { animateWebGLPaint } from "oscillate-wildly/webgl/paint";
 const painted = animateWebGLPaint(canvas, motion, {
   camera,
   lighting: true,
-  paint: { maxSamples: 12000, limitBehavior: "trim-oldest" },
+  paint: { initialSteps: 1200, maxSamples: 12000, limitBehavior: "trim-oldest" },
 });
 ```
 

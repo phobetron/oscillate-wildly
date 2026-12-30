@@ -25,7 +25,7 @@ import { animateSvg, renderSvgMarker } from '../src/svg';
 import { createSvgStaticPath, type SvgStaticPath } from '../src/svg/path';
 import { createSvgTrail } from '../src/svg/trail';
 import type { Controller } from '../src/runtime';
-import { animateWebGL, type WebGLColor, type WebGLController } from '../src/webgl';
+import { animateWebGL, type WebGLController, type WebGLFrame, type WebGLMarkerOptions } from '../src/webgl';
 import { orbitCamera } from './orbitCamera';
 
 import './styles.css';
@@ -159,6 +159,9 @@ const webglShape = required<HTMLSelectElement>('#webgl-shape');
 const webglLighting = required<HTMLInputElement>('#webgl-lighting');
 const webglAccumulate = required<HTMLInputElement>('#webgl-accumulate');
 const webglPaint = required<HTMLInputElement>('#webgl-paint');
+const paintInitialSteps = required<HTMLInputElement>('#paint-initial-steps');
+const paintInitialStepsControl = required<HTMLElement>('#paint-initial-steps-control');
+let mountedPaintInitialSteps = paintInitialSteps.value;
 const paintLimitBehavior = required<HTMLSelectElement>('#paint-limit-behavior');
 const paintLimitBehaviorControl = required<HTMLElement>('#paint-limit-behavior-control');
 let mountedPaintLimitBehavior = paintLimitBehavior.value;
@@ -363,8 +366,8 @@ const updateAvailability = (motion: Pick<MotionSource<unknown>, 'kind'>): void =
   for (const control of [webglShape, webglAccumulate, webglPaint, clearDrawingButton]) control.disabled = !webgl;
   webglLighting.disabled = !canOrbit;
   const painting = webglPaint.checked;
-  paintLimitBehaviorControl.hidden = !webgl || !painting;
-  paintLimitBehavior.disabled = !webgl || !painting;
+  paintInitialStepsControl.hidden = paintLimitBehaviorControl.hidden = !webgl || !painting;
+  paintInitialSteps.disabled = paintLimitBehavior.disabled = !webgl || !painting;
   accumulationLengthInput.disabled = !webgl || (!webglAccumulate.checked && !painting);
   webglNote.textContent = !webgl
     ? 'Choose WebGL for 3D Lissajous, Helix, Lorenz, or Duffing phase space.'
@@ -384,6 +387,7 @@ const updateAvailability = (motion: Pick<MotionSource<unknown>, 'kind'>): void =
     : webgl
       ? `${tailNote} Paint ribbon uses the marker radius. At sample limit either pauses motion and preserves paint or trims the oldest paint as motion continues. Marker-size scale and view depth are independent.`
       : `${tailNote} Full paths ${motion.kind === 'stateful' ? 'require a periodic motion' : 'use cached geometry'}.`;
+  if (painting && webgl) visualNote.textContent += ' Initial steps prefill the ribbon on start and reset. Each step advances motion by 1/120 second.';
 };
 
 const spatialView = (): boolean => selectedRenderer === 'webgl' && webglView.value === 'spatial';
@@ -455,10 +459,33 @@ const rotateCamera = (deltaX: number, deltaY: number): void => {
   if (!alreadyDragged) updateStatus();
 };
 
-const selectedColor = (): WebGLColor => {
+const readWebGLMarker = (): WebGLMarkerOptions => {
   const hex = colorInput.value.slice(1);
   const channel = (offset: number) => Number.parseInt(hex.slice(offset, offset + 2), 16) / 255;
-  return [channel(0), channel(2), channel(4)];
+  return {
+    radius: Number(sizeInput.value),
+    color: [channel(0), channel(2), channel(4)],
+    shape: webglShape.value as 'circle' | 'square',
+  };
+};
+
+const writeWebGLReadout = (frame: WebGLFrame<unknown>): void => {
+  webglTime.value = frame.elapsedSeconds.toFixed(3);
+  webglSizeScale.value = (frame.pose.depth ?? 1).toFixed(2);
+  webglDepth.value = frame.position.visibilityDepth.toFixed(3);
+};
+
+let initialWebGLRender: { marker: WebGLMarkerOptions; frame?: WebGLFrame<unknown> } | undefined;
+const renderInitialWebGLFrame = <Result>(draw: () => Result): Result => {
+  // Prefill runs synchronously. Read the brush once and publish only the final frame.
+  initialWebGLRender = { marker: readWebGLMarker() };
+  try {
+    return draw();
+  } finally {
+    const frame = initialWebGLRender.frame;
+    initialWebGLRender = undefined;
+    if (frame) writeWebGLReadout(frame);
+  }
 };
 
 const applyMarkerStyle = (): void => {
@@ -490,6 +517,14 @@ const readAccumulationLimit = (): number => {
   const count = accumulationLengthInput.valueAsNumber;
   if (!accumulationLengthInput.checkValidity() || !Number.isSafeInteger(count) || count < 1) {
     throw new RangeError('Retained samples / paint limit must be a positive safe integer (1–9007199254740991 samples). The current animation is unchanged.');
+  }
+  return count;
+};
+
+const readPaintInitialSteps = (): number => {
+  const count = paintInitialSteps.valueAsNumber;
+  if (!paintInitialSteps.checkValidity() || !Number.isSafeInteger(count)) {
+    throw new RangeError('Initial steps must be a whole number from 0 to 120,000.');
   }
   return count;
 };
@@ -538,6 +573,11 @@ const mount = (): boolean => {
     const markerScale = readMarkerScale();
     const maxSamples = trailInput.checked && !trailInput.disabled ? readTrailLimit() : 128;
     const accumulationMaxSamples = selectedRenderer === 'webgl' && (webglAccumulate.checked || webglPaint.checked) ? readAccumulationLimit() : 12000;
+    const paint = selectedRenderer === 'webgl' && webglPaint.checked ? {
+      maxSamples: accumulationMaxSamples,
+      initialSteps: readPaintInitialSteps(),
+      limitBehavior: paintLimitBehavior.value as 'pause' | 'trim-oldest',
+    } : false;
     disposeCurrent();
     const renderer = selectedRenderer as RendererName;
     activeMotionKind = motion.kind;
@@ -562,15 +602,17 @@ const mount = (): boolean => {
         } } : {}),
       });
     } else if (renderer === 'webgl') {
-      webglController = animateWebGL(webglCanvas, motion, {
+      webglController = renderInitialWebGLFrame(() => animateWebGL(webglCanvas, motion, {
         framing, markerScale, autoplay: !manuallyPaused, lighting: spatialView() && webglLighting.checked,
         camera: cameraForView(), accumulate: webglAccumulate.checked ? { maxSamples: accumulationMaxSamples } : false,
         trail: trailInput.checked ? { maxSamples, width: 2 } : false,
-        paint: webglPaint.checked ? { maxSamples: accumulationMaxSamples, limitBehavior: paintLimitBehavior.value as 'pause' | 'trim-oldest' } : false,
+        paint,
         onPaintLimit() {
           manuallyPaused = true;
-          pauseButton.textContent = 'Resume';
-          updateStatus();
+          if (webglController) {
+            pauseButton.textContent = 'Resume';
+            updateStatus();
+          }
         },
         position(frame): Point3D {
           if (!spatialView()) return { x: frame.pose.x, y: frame.pose.y, z: frame.pose.z ?? 0 };
@@ -588,15 +630,14 @@ const mount = (): boolean => {
             : { x, y, z };
         },
         marker(frame) {
-          webglTime.value = frame.elapsedSeconds.toFixed(3);
-          webglSizeScale.value = (frame.pose.depth ?? 1).toFixed(2);
-          webglDepth.value = frame.position.visibilityDepth.toFixed(3);
-          return {
-            radius: Number(sizeInput.value), color: selectedColor(),
-            shape: webglShape.value as 'circle' | 'square',
-          };
+          if (initialWebGLRender) {
+            initialWebGLRender.frame = frame;
+            return initialWebGLRender.marker;
+          }
+          writeWebGLReadout(frame);
+          return readWebGLMarker();
         },
-      });
+      }));
       controller = webglController;
     } else if (renderer === 'dom') {
       controller = animateDom({ viewport: domViewport, marker: domMarker }, motion, { framing, markerScale, autoplay: !manuallyPaused });
@@ -616,6 +657,7 @@ const mount = (): boolean => {
       });
     }
     activeMotionName = motionName;
+    mountedPaintInitialSteps = paintInitialSteps.value;
     mountedPaintLimitBehavior = paintLimitBehavior.value;
     pauseButton.textContent = manuallyPaused ? 'Resume' : 'Pause';
     updateStatus();
@@ -827,6 +869,9 @@ webglAccumulate.addEventListener('change', () => {
   mount();
 });
 accumulationLengthInput.addEventListener('change', mount);
+paintInitialSteps.addEventListener('change', () => {
+  if (!mount()) paintInitialSteps.value = mountedPaintInitialSteps;
+});
 paintLimitBehavior.addEventListener('change', () => {
   if (!mount()) {
     paintLimitBehavior.value = mountedPaintLimitBehavior;
@@ -922,7 +967,12 @@ pauseButton.addEventListener('click', () => {
     pauseButton.textContent = 'Resume';
   }
 });
-resetButton.addEventListener('click', () => { clearTrail?.(); controller?.reset(); updateStatus(); });
+resetButton.addEventListener('click', () => {
+  clearTrail?.();
+  if (webglController) renderInitialWebGLFrame(() => webglController?.reset());
+  else controller?.reset();
+  updateStatus();
+});
 defaultsButton.addEventListener('click', () => {
   valuesByMotion.clear();
   helixRotationDirection = helixRotationOptions[0].value;
@@ -953,6 +1003,7 @@ defaultsButton.addEventListener('click', () => {
   webglLighting.checked = false;
   webglAccumulate.checked = false;
   webglPaint.checked = false;
+  paintInitialSteps.value = paintInitialSteps.defaultValue;
   paintLimitBehavior.value = 'pause';
   accumulationLengthInput.value = '12000';
   customBounds.checked = false;

@@ -30,7 +30,8 @@ export interface CreateControllerOptions<State> {
   readonly intersectionTarget?: object;
   readonly source: MotionSource<State>;
   readonly measureViewport: () => Viewport;
-  readonly render: (frame: Frame<State>) => void;
+  /** A still render can request fixed steps synchronously to build initial drawing history. */
+  readonly render: (frame: Frame<State>, advance?: () => Frame<State>) => void;
   readonly framing?: Framing;
   readonly markerScale?: MarkerScaleOptions;
   readonly autoplay?: boolean;
@@ -196,7 +197,20 @@ export const createController = <State>(options: CreateControllerOptions<State>)
     const viewport = options.measureViewport();
     hasViewport = validViewport(viewport);
     if (!hasViewport) return false;
-    options.render(frameFor(current, currentPose(), viewport));
+    let steps = 0;
+    const advance = (): Frame<State> => {
+      elapsedSeconds = ++steps * STEP_SECONDS;
+      if (source.kind === 'analytic') {
+        current = source.sample(elapsedSeconds);
+      } else {
+        source.step(STEP_SECONDS);
+        current = source.snapshot();
+      }
+      // Interpolate forward from the last deposited pose when live playback starts.
+      previous = current;
+      return frameFor(current, current.pose, viewport);
+    };
+    options.render(frameFor(current, currentPose(), viewport), advance);
     return true;
   };
 

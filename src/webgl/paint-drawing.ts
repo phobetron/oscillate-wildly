@@ -6,6 +6,8 @@ import { createRibbonBrush, createTrimmingPaintBrush } from './ribbon';
 import type { PaintBrush } from './ribbon';
 
 export interface WebGLPaintOptions {
+  /** Fixed 1/120-second steps painted before the first frame and on reset. Nonnegative safe integer, default 0. */
+  readonly initialSteps?: number;
   /** Maximum retained brush samples. Positive safe integer; defaults to 12000. */
   readonly maxSamples?: number;
   /** Pause to preserve earlier paint (default), or replace oldest paint while continuing. */
@@ -13,6 +15,10 @@ export interface WebGLPaintOptions {
 }
 
 export const createPaintDrawing = <State>(paint: WebGLPaintOptions, onPaintLimit?: () => void): WebGLDrawing<State> => {
+  const initialSteps = paint.initialSteps === undefined ? 0 : paint.initialSteps;
+  if (!Number.isSafeInteger(initialSteps) || initialSteps < 0) {
+    throw new RangeError('WebGL paint initialSteps must be a nonnegative safe integer');
+  }
   const paintLimitBehavior = paint.limitBehavior ?? 'pause';
   if (paintLimitBehavior !== 'pause' && paintLimitBehavior !== 'trim-oldest') {
     throw new TypeError('WebGL paint limitBehavior must be pause or trim-oldest');
@@ -31,6 +37,7 @@ export const createPaintDrawing = <State>(paint: WebGLPaintOptions, onPaintLimit
   };
 
   return {
+    initialSteps,
     clear() { ribbon.clear(); resetStroke(); },
     isPaintFull: () => ribbon.full,
     isPaintPaused: () => paintLimitBehavior === 'pause' && currentBrush && ribbon.full,

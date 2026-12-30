@@ -9,6 +9,75 @@ test.beforeEach(async ({ page }) => {
   await expect(page.locator('#pause')).toHaveText('Resume');
 });
 
+test('initial paint steps prefill a paused ribbon on mount and reset', async ({ page }) => {
+  const { change, click, readout } = await webglControls(page);
+  const initialSteps = page.getByRole('spinbutton', { name: 'Initial steps' });
+  await expect(page.locator('#paint-initial-steps')).toBeHidden();
+  await change('#motion', 'ellipse');
+  await change('#parameter-controls [data-parameter="periodSeconds"]', 2);
+  const seed = await change('#webgl-paint', true);
+  await expect(initialSteps).toBeVisible();
+  await expect(initialSteps).toHaveValue('0');
+  assert.equal((await readout()).time, 0);
+
+  const prefilled = await change('#paint-initial-steps', 30);
+  assert.ok(prefilled.count > seed.count);
+  const paused = await readout();
+  assert.equal(paused.time, 0.25);
+  assert.equal(paused.pause, 'Resume');
+
+  for (const invalid of [-1, 1.5, '', 120001]) {
+    await change('#paint-initial-steps', invalid);
+    await expect(initialSteps).toHaveValue('30');
+    await expect(page.locator('#status')).toContainText('Initial steps must be a whole number');
+    assert.deepEqual(await readout(), paused);
+  }
+
+  assert.equal((await click('#clear-drawing')).count, 0);
+  assert.deepEqual(await readout(), paused);
+  assert.equal((await click('#reset')).hash, prefilled.hash);
+  assert.deepEqual(await readout(), paused);
+
+  await page.locator('#tab-canvas').click();
+  await expect(page.locator('#paint-initial-steps')).toBeHidden();
+  await page.locator('#tab-webgl').click();
+  await expect(initialSteps).toHaveValue('30');
+  assert.deepEqual(await readout(), paused);
+  await page.locator('#defaults').click();
+  await expect(page.locator('#paint-initial-steps')).toBeHidden();
+  await expect(page.locator('#paint-initial-steps')).toHaveValue('0');
+});
+
+test('initial paint steps honor both paint limit policies', async ({ page }) => {
+  const { change, readout } = await webglControls(page);
+  await change('#motion', 'ellipse');
+  await change('#parameter-controls [data-parameter="periodSeconds"]', 2);
+  await change('#webgl-paint', true);
+  await change('#accumulation-length', 3);
+  await change('#paint-limit-behavior', 'trim-oldest');
+  const rolled = await change('#paint-initial-steps', 30);
+  assert.equal((await readout()).time, 0.25);
+  assert.ok(rolled.count > 0);
+  await expect(page.locator('#status')).toContainText('Paint capacity reached');
+
+  const capped = await page.evaluate(() => {
+    // Remount from playing state before the next animation frame.
+    document.querySelector<HTMLButtonElement>('#pause')!.click();
+    const policy = document.querySelector<HTMLSelectElement>('#paint-limit-behavior')!;
+    policy.value = 'pause';
+    policy.dispatchEvent(new Event('change', { bubbles: true }));
+    return window.demoWebGLPixels();
+  });
+  const stopped = await readout();
+  assert.equal(stopped.time, 0.017);
+  assert.equal(stopped.pause, 'Resume');
+  assert.ok(capped.count > 0);
+  assert.notEqual(capped.hash, rolled.hash);
+  await expect(page.locator('#status')).toContainText('Paint limit reached');
+  await page.locator('#pause').click();
+  assert.deepEqual(await readout(), stopped);
+});
+
 test('paint retains deposited geometry through appearance and camera changes', async ({ page }) => {
   const { change: webglChange, click: webglClick, readout: webglReadout, animate: animateWebGLFor } = await webglControls(page);
   await webglChange('#motion', 'lissajous');
