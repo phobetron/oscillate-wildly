@@ -146,6 +146,9 @@ const offsetYValue = required<HTMLOutputElement>('#offset-y-value');
 const overflowSelect = required<HTMLSelectElement>('#overflow');
 const overflowNote = required<HTMLElement>('#overflow-note');
 const colorInput = required<HTMLInputElement>('#marker-color');
+const themeMarkerColor = () => getComputedStyle(document.documentElement).getPropertyValue('--brand').trim();
+let useThemeColor = true;
+colorInput.value = themeMarkerColor();
 const sizeInput = required<HTMLInputElement>('#marker-size');
 const sizeValue = required<HTMLOutputElement>('#marker-size-value');
 const depthStrengthInput = required<HTMLInputElement>('#depth-strength');
@@ -235,6 +238,8 @@ const createMotion = (name: MotionName): MotionSource<unknown> => {
 };
 
 let controller: Controller | undefined;
+let activeFraming: Framing;
+let drawingCleared = false;
 let webglController: WebGLController | undefined;
 let manuallyPaused = false;
 let activeMotionKind: MotionSource<unknown>['kind'] = 'analytic';
@@ -473,6 +478,7 @@ const readWebGLMarker = (): WebGLMarkerOptions => {
 };
 
 const writeWebGLReadout = (frame: WebGLFrame<unknown>): void => {
+  drawingCleared = false;
   webglTime.value = frame.elapsedSeconds.toFixed(3);
   webglSizeScale.value = (frame.pose.depth ?? 1).toFixed(2);
   webglDepth.value = frame.position.visibilityDepth.toFixed(3);
@@ -586,22 +592,23 @@ const mount = (): boolean => {
     activeMotionKind = motion.kind;
     activeStage(renderer);
     applyMarkerStyle();
-    const color = colorInput.value;
-    const radius = Number(sizeInput.value);
+    activeFraming = framing;
 
     if (renderer === 'canvas') {
+      // Read the current color on redraw so a theme change keeps the trail and motion.
+      const marker = { get color() { return colorInput.value; }, radius: Number(sizeInput.value) };
       const trail = trailInput.checked && !trailInput.disabled
-        ? createCanvasTrail<unknown>({ maxSamples, color: `${color}aa`, width: 2 }) : undefined;
+        ? createCanvasTrail<unknown>({ maxSamples, get color() { return `${marker.color}aa`; }, width: 2 }) : undefined;
       const path = pathInput.checked && !pathInput.disabled && motion.kind === 'analytic'
-        ? createCanvasPath(motion, { color: `${color}66`, width: 1 }) : undefined;
+        ? createCanvasPath(motion, { get color() { return `${marker.color}66`; }, width: 1 }) : undefined;
       clearTrail = trail?.clear;
       controller = animateCanvas(canvas, motion, {
         framing, markerScale, autoplay: !manuallyPaused,
-        marker: { color, radius },
+        marker,
         ...(trail || path ? { render(context, frame) {
           path?.(context, frame);
           trail?.(context, frame);
-          renderCanvasMarker(context, frame, { color, radius });
+          renderCanvasMarker(context, frame, marker);
         } } : {}),
       });
     } else if (renderer === 'webgl') {
@@ -676,6 +683,7 @@ const updateFraming = (): void => {
   try {
     const framing = readFraming();
     controller?.setFraming(framing);
+    activeFraming = framing;
     staticPath?.update(framing);
     updateStatus();
   } catch (error) {
@@ -857,7 +865,19 @@ tablist.addEventListener('focusout', (event) => {
 });
 for (const control of [fitSelect, zoomInput, offsetXInput, offsetYInput]) control.addEventListener('input', updateFraming);
 overflowSelect.addEventListener('change', () => { activeStage(selectedRenderer as RendererName); updateStatus(); });
+
+// Follow the resolved theme until the user picks a brush color. Retained
+// WebGL samples keep their original colors, and a cleared frame stays empty.
+new MutationObserver(() => {
+  if (!useThemeColor) return;
+  colorInput.value = themeMarkerColor();
+  if (selectedRenderer === 'dom' || selectedRenderer === 'svg') return applyMarkerStyle();
+  if (webglController && (drawingCleared || webglPaint.checked || webglAccumulate.checked)) return;
+  controller?.setFraming(activeFraming);
+}).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+
 for (const control of [colorInput, sizeInput]) control.addEventListener('change', () => {
+  if (control === colorInput) useThemeColor = false;
   updateOutputs();
   if (webglController) updateFraming(); else mount();
 });
@@ -948,6 +968,7 @@ webglCanvas.addEventListener('keydown', (event) => {
 });
 clearDrawingButton.addEventListener('click', () => {
   webglController?.clear();
+  drawingCleared = true;
   updateStatus();
   status.textContent += ' Drawing cleared; motion time is unchanged.';
 });
@@ -989,7 +1010,8 @@ defaultsButton.addEventListener('click', () => {
   offsetXInput.value = '0';
   offsetYInput.value = '0';
   overflowSelect.value = 'clip';
-  colorInput.value = '#67e8f9';
+  useThemeColor = true;
+  colorInput.value = themeMarkerColor();
   sizeInput.value = '9';
   depthStrengthInput.value = '1';
   clampMarkerScaleInput.checked = false;

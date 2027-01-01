@@ -124,3 +124,68 @@ test('every renderer fits at 320px with its stage above settings in both themes'
     if (theme === 'light') await toggle.click();
   }
 });
+
+test('the preview follows the theme until a custom marker color is chosen', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/');
+  const color = page.locator('#marker-color');
+  await expect(color).toHaveValue('#c53246');
+  await page.locator('#pause').click();
+  await page.locator('#tab-canvas').click();
+  await page.selectOption('#motion', 'ellipse');
+  await page.locator('#show-path').check();
+  const canvas = page.locator('#canvas-stage');
+  const markerPixels = () => canvas.evaluate((element: HTMLCanvasElement) => {
+    const { data } = element.getContext('2d')!.getImageData(0, 0, element.width, element.height);
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] === 255) return Array.from(data.slice(i, i + 3));
+    }
+  });
+  expect(await markerPixels()).toEqual([197, 50, 70]);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(color).toHaveValue('#ec5865');
+  expect(await markerPixels()).toEqual([236, 88, 101]);
+  await expect(page.locator('#pause')).toHaveText('Resume');
+
+  await page.locator('#tab-dom').click();
+  await expect(page.locator('#dom-marker')).toHaveCSS('background-color', 'rgb(236, 88, 101)');
+  await page.locator('#tab-svg').click();
+  const circle = page.locator('#svg-marker circle');
+  await expect(circle).toHaveCSS('fill', 'rgb(236, 88, 101)');
+  await color.evaluate((input: HTMLInputElement) => {
+    input.value = '#008855';
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await page.getByRole('button', { name: 'Switch to light mode' }).click();
+  await expect(color).toHaveValue('#008855');
+  await expect(circle).toHaveCSS('fill', 'rgb(0, 136, 85)');
+  await expect(circle).toHaveCSS('stroke', 'rgb(0, 136, 85)');
+  await page.locator('#defaults').click();
+  await expect(color).toHaveValue('#c53246');
+});
+
+test('all preview surfaces use the neutral theme roles', async ({ page }) => {
+  await page.goto('/');
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expectTheme(page, colorScheme);
+    const muted = await page.getByRole('tablist').evaluate(element => getComputedStyle(element).backgroundColor);
+    const card = await page.locator('#motion-config').evaluate(element => getComputedStyle(element).backgroundColor);
+    for (const shell of await page.locator('.stage-shell').all()) {
+      await expect(shell).toHaveCSS('background-color', muted);
+      const stage = shell.locator('.stage');
+      await expect(stage).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      const image = await stage.evaluate(element => getComputedStyle(element).backgroundImage);
+      const id = await stage.getAttribute('id');
+      if (id === 'dom-stage') {
+        expect(image).toContain(card);
+        expect(image).toContain(muted);
+      } else if (id === 'svg-stage') {
+        expect(image).toBe('none');
+      } else {
+        const border = await shell.evaluate(element => getComputedStyle(element).borderTopColor);
+        expect(image).toContain(border);
+      }
+    }
+  }
+});

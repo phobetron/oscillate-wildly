@@ -14,6 +14,11 @@ motion and shared configuration persist when switching renderers, including a
 manual pause. **Restore playground defaults** clears those choices and starts
 the default WebGL animation again.
 
+The preview uses a neutral background. **Marker color** follows the current
+theme until you choose a color. **Restore playground defaults** switches back
+to the theme color. Existing WebGL paint and accumulated markers retain the
+colors they were drawn with.
+
 The motion controls expose factory parameters, including numerical initial
 conditions, model speed and runaway limits. Changing the motion or its equation
 parameters restarts it while preserving manual pause. Invalid inputs leave the

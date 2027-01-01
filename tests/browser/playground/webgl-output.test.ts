@@ -127,3 +127,31 @@ test('spatial view and camera redraw preserve time; frequency changes restart th
   }
 
 });
+
+test('theme changes redraw the paused marker but leave existing paint and cleared frames alone', async ({ page }) => {
+  const { change, click, readout } = await webglControls(page);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(page.locator('#marker-color')).toHaveValue('#c53246');
+  const ellipse = await change('#motion', 'ellipse');
+  expect(ellipse.colors).toContain('197,50,70');
+  const toggle = () => page.evaluate(async () => {
+    document.querySelector<HTMLButtonElement>('.theme-toggle')!.click();
+    // Read after the theme observer runs and before compositing discards the buffer.
+    await Promise.resolve();
+    return window.demoWebGLPixels();
+  });
+  const dark = await toggle();
+  expect(dark.colors).toContain('236,88,101');
+  expect(dark.center).toEqual(ellipse.center);
+  await click('#clear-drawing');
+  expect((await toggle()).count).toBe(0);
+
+  await change('#webgl-paint', true);
+  const paint = await change('#paint-initial-steps', 120);
+  expect(paint.count).toBeGreaterThan(0);
+  const paused = await readout();
+  await toggle();
+  await expect(page.locator('#marker-color')).toHaveValue('#ec5865');
+  expect((await change('#webgl-shape', 'circle')).hash).toBe(paint.hash);
+  expect(await readout()).toEqual(paused);
+});
