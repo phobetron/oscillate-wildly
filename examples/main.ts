@@ -28,7 +28,9 @@ import type { Controller } from '../src/runtime';
 import { animateWebGL, type WebGLController, type WebGLFrame, type WebGLMarkerOptions } from '../src/webgl';
 import { orbitCamera } from './orbitCamera';
 
-import { bindThemeToggle } from './ui/theme';
+import { clearFieldError, setFieldError } from './ui/fields';
+import { syncRanges } from './ui/slider';
+import { bindUI } from './ui';
 import './styles.css';
 
 type MotionName = 'ellipse' | 'rose' | 'lissajous' | 'helix' | 'vander-pol' | 'duffing' | 'lorenz';
@@ -95,7 +97,7 @@ const required = <ElementType extends Element>(selector: string): ElementType =>
   return element;
 };
 
-bindThemeToggle(required<HTMLButtonElement>('.theme-toggle'));
+bindUI();
 
 const motionSelect = required<HTMLSelectElement>('#motion');
 const rendererNames: readonly RendererName[] = ['webgl', 'canvas', 'dom', 'svg'];
@@ -128,12 +130,9 @@ const rendererPanels = rendererNames.map((name) => required<HTMLElement>(`#panel
 const tablist = required<HTMLElement>('[role=tablist]');
 const librarySettings = required<HTMLElement>('#library-settings');
 const previewControls = required<HTMLElement>('#preview-controls');
-const markerConfig = required<HTMLFieldSetElement>('#marker-config');
-const nativeMarkerSlot = required<HTMLElement>('#native-marker-slot');
-const presentationMarkerSlot = required<HTMLElement>('#presentation-marker-slot');
-const historyConfig = required<HTMLElement>('#history-config');
-const cameraConfig = required<HTMLElement>('#camera-config');
-const shadingConfig = required<HTMLElement>('#shading-config');
+const historyConfig = required<HTMLDetailsElement>('#history-config');
+const cameraConfig = required<HTMLDetailsElement>('#camera-config');
+const shadingConfig = required<HTMLDetailsElement>('#shading-config');
 const pathControl = required<HTMLElement>('#path-control');
 const cameraPresetControl = required<HTMLElement>('#camera-preset-control');
 const fitSelect = required<HTMLSelectElement>('#fit');
@@ -157,14 +156,19 @@ const minMarkerScaleInput = required<HTMLInputElement>('#min-marker-scale');
 const maxMarkerScaleInput = required<HTMLInputElement>('#max-marker-scale');
 const trailInput = required<HTMLInputElement>('#show-trail');
 const trailLengthInput = required<HTMLInputElement>('#trail-length');
+let mountedTrailLength = trailLengthInput.value;
 const pathInput = required<HTMLInputElement>('#show-path');
 const visualNote = required<HTMLElement>('#visual-note');
 const webglView = required<HTMLSelectElement>('#webgl-view');
 const webglCamera = required<HTMLSelectElement>('#webgl-camera');
 const webglShape = required<HTMLSelectElement>('#webgl-shape');
 const webglLighting = required<HTMLInputElement>('#webgl-lighting');
+const webglCurrent = required<HTMLInputElement>('#webgl-current');
+const webglTrail = required<HTMLInputElement>('#webgl-trail');
 const webglAccumulate = required<HTMLInputElement>('#webgl-accumulate');
 const webglPaint = required<HTMLInputElement>('#webgl-paint');
+const webglHistory = [webglCurrent, webglTrail, webglAccumulate, webglPaint];
+let mountedWebGLHistory = webglCurrent;
 const paintInitialSteps = required<HTMLInputElement>('#paint-initial-steps');
 const paintInitialStepsControl = required<HTMLElement>('#paint-initial-steps-control');
 let mountedPaintInitialSteps = paintInitialSteps.value;
@@ -172,6 +176,7 @@ const paintLimitBehavior = required<HTMLSelectElement>('#paint-limit-behavior');
 const paintLimitBehaviorControl = required<HTMLElement>('#paint-limit-behavior-control');
 let mountedPaintLimitBehavior = paintLimitBehavior.value;
 const accumulationLengthInput = required<HTMLInputElement>('#accumulation-length');
+let mountedAccumulationLength = accumulationLengthInput.value;
 const clearDrawingButton = required<HTMLButtonElement>('#clear-drawing');
 const webglNote = required<HTMLElement>('#webgl-note');
 const webglReadout = required<HTMLElement>('#webgl-frame');
@@ -190,6 +195,8 @@ const pauseButton = required<HTMLButtonElement>('#pause');
 const resetButton = required<HTMLButtonElement>('#reset');
 const defaultsButton = required<HTMLButtonElement>('#defaults');
 const status = required<HTMLElement>('#status');
+const playbackNote = required<HTMLElement>('#playback-note');
+let playbackFailure = '';
 const shellFor = (renderer: RendererName) => required<HTMLElement>(`#panel-${renderer} .stage-shell`);
 const canvas = required<HTMLCanvasElement>('#canvas-stage');
 const webglCanvas = required<HTMLCanvasElement>('#webgl-stage');
@@ -293,10 +300,6 @@ const activeStage = (renderer: RendererName): void => {
   const previewSlot = panel.querySelector('[data-preview-slot]')!;
   if (librarySettings.parentElement !== settingsSlot) settingsSlot.append(librarySettings);
   if (previewControls.parentElement !== previewSlot) previewSlot.append(previewControls);
-  const styledElement = renderer === 'dom' || renderer === 'svg';
-  const markerSlot = styledElement ? presentationMarkerSlot : nativeMarkerSlot;
-  if (markerConfig.parentElement !== markerSlot) markerSlot.append(markerConfig);
-  markerConfig.querySelector('legend')!.textContent = styledElement ? 'Marker element styling' : 'Marker';
   canvas.hidden = renderer !== 'canvas';
   webglCanvas.hidden = renderer !== 'webgl';
   webglReadout.hidden = renderer !== 'webgl';
@@ -315,12 +318,47 @@ const activeStage = (renderer: RendererName): void => {
 
 const setBoundsInputs = (bounds: Bounds): void => {
   if (customBounds.checked) return;
-  for (const key of ['minX', 'maxX', 'minY', 'maxY'] as const) boundsInputs[key].value = String(bounds[key]);
+  for (const key of ['minX', 'maxX', 'minY', 'maxY'] as const) {
+    boundsInputs[key].value = String(bounds[key]);
+    clearFieldError(boundsInputs[key]);
+  }
 };
 
-const readFraming = (): Framing => {
+const errorMessage = (error: unknown): string => error instanceof Error ? error.message : String(error);
+
+const readableSpan = (min: number, max: number): boolean =>
+  min < max && Number.isFinite(max - min) && Number.isFinite(min + max);
+
+const readBounds = (): Bounds | undefined => {
+  if (!customBounds.checked) return undefined;
+  const axes = [['X', boundsInputs.minX, boundsInputs.maxX], ['Y', boundsInputs.minY, boundsInputs.maxY]] as const;
+  const missingMessage = 'Custom bounds require all four numbers. Enter a finite value.';
+  let missing = false;
+  let invalid = false;
+  for (const [axis, min, max] of axes) {
+    const minimum = min.valueAsNumber;
+    const maximum = max.valueAsNumber;
+    const finite = Number.isFinite(minimum) && Number.isFinite(maximum);
+    const invalidRange = finite && !readableSpan(minimum, maximum);
+    for (const input of [min, max]) {
+      if (!Number.isFinite(input.valueAsNumber)) setFieldError(input, missingMessage);
+      else if (invalidRange) setFieldError(input, `The ${axis} minimum must be smaller than its maximum and the range must fit a finite view.`);
+      else clearFieldError(input);
+    }
+    missing ||= !finite;
+    invalid ||= invalidRange;
+  }
+  if (missing) throw new RangeError(missingMessage);
+  if (invalid) throw new RangeError('Custom bounds need finite ranges with minimums smaller than maximums.');
+  return {
+    minX: boundsInputs.minX.valueAsNumber, maxX: boundsInputs.maxX.valueAsNumber,
+    minY: boundsInputs.minY.valueAsNumber, maxY: boundsInputs.maxY.valueAsNumber,
+  };
+};
+
+const readFraming = (markerScale = readMarkerScale()): Framing => {
+  const bounds = readBounds();
   const fit = fitSelect.value as FrameFit;
-  const markerScale = readMarkerScale();
   const nativePeak = motionSelect.value === 'ellipse' ? 1.5 : 1;
   const effectivePeak = Math.max(markerScale.minMarkerScale ?? 0, Math.min(
     markerScale.maxMarkerScale ?? Infinity,
@@ -335,18 +373,7 @@ const readFraming = (): Framing => {
     offsetY: Number(offsetYInput.value),
     padding: fit === 'contain' ? markerPadding : 0,
   };
-  if (!customBounds.checked) return framing;
-  if (Object.values(boundsInputs).some((input) => input.value.trim() === '')) {
-    throw new RangeError('Custom bounds require all four numbers');
-  }
-  const bounds = {
-    minX: Number(boundsInputs.minX.value), maxX: Number(boundsInputs.maxX.value),
-    minY: Number(boundsInputs.minY.value), maxY: Number(boundsInputs.maxY.value),
-  };
-  if (Object.values(bounds).some((value) => !Number.isFinite(value)) || bounds.minX >= bounds.maxX || bounds.minY >= bounds.maxY) {
-    throw new RangeError('Custom bounds need finite minimums smaller than maximums');
-  }
-  return { ...framing, bounds };
+  return bounds ? { ...framing, bounds } : framing;
 };
 
 const updateAvailability = (motion: Pick<MotionSource<unknown>, 'kind'>): void => {
@@ -354,6 +381,7 @@ const updateAvailability = (motion: Pick<MotionSource<unknown>, 'kind'>): void =
   const webgl = selectedRenderer === 'webgl';
   depthStrengthInput.disabled = ['rose', 'vander-pol'].includes(motionSelect.value);
   minMarkerScaleInput.disabled = maxMarkerScaleInput.disabled = !clampMarkerScaleInput.checked;
+  for (const input of Object.values(boundsInputs)) input.disabled = !customBounds.checked;
   const spatialMotion = supportsSpatialCoordinates(motionSelect.value as MotionName);
   if (!spatialMotion) webglView.value = 'planar';
   webglView.querySelector<HTMLOptionElement>('option[value="spatial"]')!.disabled = !spatialMotion;
@@ -371,7 +399,7 @@ const updateAvailability = (motion: Pick<MotionSource<unknown>, 'kind'>): void =
   webglCanvas.toggleAttribute('data-orbit-enabled', canOrbit);
   webglCanvas.tabIndex = canOrbit ? 0 : -1;
   if (!canOrbit) endCameraDrag();
-  for (const control of [webglShape, webglAccumulate, webglPaint, clearDrawingButton]) control.disabled = !webgl;
+  for (const control of [webglShape, ...webglHistory]) control.disabled = !webgl;
   webglLighting.disabled = !canOrbit;
   const painting = webglPaint.checked;
   paintInitialStepsControl.hidden = paintLimitBehaviorControl.hidden = !webgl || !painting;
@@ -386,8 +414,8 @@ const updateAvailability = (motion: Pick<MotionSource<unknown>, 'kind'>): void =
   if (painting && webgl) webglNote.textContent += paintLimitBehavior.value === 'pause'
     ? ' Ribbon paint stays until cleared; reaching its limit pauses the animation.'
     : ' At the ribbon paint limit, motion continues and the oldest paint is replaced.';
-  trailInput.disabled = dom;
-  trailLengthInput.disabled = dom || !trailInput.checked;
+  trailInput.disabled = dom || webgl;
+  trailLengthInput.disabled = !usesTrail();
   pathInput.disabled = dom || webgl || motion.kind !== 'analytic';
   const tailNote = 'Tail length bounds the retained trail samples; the oldest expire as motion advances.';
   visualNote.textContent = dom
@@ -397,6 +425,8 @@ const updateAvailability = (motion: Pick<MotionSource<unknown>, 'kind'>): void =
       : `${tailNote} Full paths ${motion.kind === 'stateful' ? 'require a periodic motion' : 'use cached geometry'}.`;
   if (painting && webgl) visualNote.textContent += ' Initial steps prefill the ribbon on start and reset. Each step advances motion by 1/120 second.';
 };
+
+const usesTrail = (): boolean => selectedRenderer === 'webgl' ? webglTrail.checked : selectedRenderer !== 'dom' && trailInput.checked;
 
 const spatialView = (): boolean => selectedRenderer === 'webgl' && webglView.value === 'spatial';
 
@@ -512,28 +542,36 @@ const applyMarkerStyle = (): void => {
   svgTrailPath.style.stroke = `${color}aa`;
 };
 
-const trailDescription = (): string => `bounded trail (${trailLengthInput.value} samples)`;
+const trailDescription = (): string => `bounded trail (${mountedTrailLength} samples)`;
 
 const readTrailLimit = (): number => {
   const count = trailLengthInput.valueAsNumber;
   if (!trailLengthInput.checkValidity() || !Number.isSafeInteger(count) || count < 1) {
-    throw new RangeError('Tail length must be a positive safe integer (1–9007199254740991 samples). The current animation is unchanged.');
+    const message = 'Tail length must be a positive safe integer (1–9007199254740991 samples). The current animation is unchanged.';
+    setFieldError(trailLengthInput, message);
+    throw new RangeError(message);
   }
+  clearFieldError(trailLengthInput);
   return count;
 };
 
 const readAccumulationLimit = (): number => {
   const count = accumulationLengthInput.valueAsNumber;
   if (!accumulationLengthInput.checkValidity() || !Number.isSafeInteger(count) || count < 1) {
-    throw new RangeError('Retained samples / paint limit must be a positive safe integer (1–9007199254740991 samples). The current animation is unchanged.');
+    const message = 'Retained samples / paint limit must be a positive safe integer (1–9007199254740991 samples). The current animation is unchanged.';
+    setFieldError(accumulationLengthInput, message);
+    throw new RangeError(message);
   }
+  clearFieldError(accumulationLengthInput);
   return count;
 };
 
 const readPaintInitialSteps = (): number => {
   const count = paintInitialSteps.valueAsNumber;
-  if (!paintInitialSteps.checkValidity() || !Number.isSafeInteger(count)) {
-    throw new RangeError('Initial steps must be a whole number from 0 to 120,000.');
+  if (!Number.isSafeInteger(count) || count < 0 || count > Number(paintInitialSteps.max)) {
+    const message = 'Initial steps must be a whole number from 0 to 120,000.';
+    rejectChange(paintInitialSteps, message);
+    throw new RangeError(message);
   }
   return count;
 };
@@ -543,54 +581,103 @@ const readMarkerScale = (): MarkerScaleOptions => {
     const value = input.valueAsNumber;
     // Disabled strength is still persisted and validated for the next motion.
     if (input.value.trim() === '' || !input.checkValidity() || !Number.isFinite(value) || value < 0) {
-      throw new RangeError(`${label} must be finite and nonnegative. The current animation is unchanged.`);
+      const message = `${label} must be finite and nonnegative. The current animation is unchanged.`;
+      setFieldError(input, message);
+      throw new RangeError(message);
     }
+    clearFieldError(input);
     return value;
   };
   const depthStrength = read(depthStrengthInput, 'Depth strength');
-  if (!clampMarkerScaleInput.checked) return { depthStrength };
+  if (!clampMarkerScaleInput.checked) {
+    clearFieldError(minMarkerScaleInput);
+    clearFieldError(maxMarkerScaleInput);
+    return { depthStrength };
+  }
   const minMarkerScale = read(minMarkerScaleInput, 'Minimum marker scale');
   const maxMarkerScale = read(maxMarkerScaleInput, 'Maximum marker scale');
   if (minMarkerScale > maxMarkerScale) {
-    throw new RangeError('Minimum marker scale must not exceed maximum marker scale. The current animation is unchanged.');
+    const message = 'Minimum marker scale must not exceed maximum marker scale. The current animation is unchanged.';
+    setFieldError(minMarkerScaleInput, message);
+    setFieldError(maxMarkerScaleInput, message);
+    throw new RangeError(message);
   }
   return { depthStrength, minMarkerScale, maxMarkerScale };
 };
 
+// A failed edit that was rolled back no longer needs an error once a
+// subsequent settings change succeeds. Invalid draft values keep theirs.
+const rejectedChanges = new Set<HTMLInputElement | HTMLSelectElement>();
+const rejectChange = (control: HTMLInputElement | HTMLSelectElement, message: string): void => {
+  rejectedChanges.add(control);
+  setFieldError(control, message);
+};
+
 const updateStatus = (): void => {
+  for (const control of rejectedChanges) clearFieldError(control);
+  rejectedChanges.clear();
   const bitmap = selectedRenderer === 'canvas' || selectedRenderer === 'webgl';
   const overflow = bitmap ? 'bitmap clipping' : `${overflowSelect.value} overflow`;
   const webgl = selectedRenderer === 'webgl'
-    ? ` ${spatialView() ? `${motionSelect.value === 'duffing' ? '3D phase space' : 'True 3D'}, ${draggedCamera ? 'dragged' : cameraPreset} orthographic camera` : 'Planar coordinates'}; ${trailInput.checked ? trailDescription() : webglPaint.checked ? `ribbon paint brush (${accumulationLengthInput.value} sample limit)` : webglAccumulate.checked ? `accumulating drawing (${accumulationLengthInput.value} samples)` : 'current marker only'}.`
+    ? ` ${spatialView() ? `${motionSelect.value === 'duffing' ? '3D phase space' : 'True 3D'}, ${draggedCamera ? 'dragged' : cameraPreset} orthographic camera` : 'Planar coordinates'}; ${webglTrail.checked ? trailDescription() : webglPaint.checked ? `ribbon paint brush (${mountedAccumulationLength} sample limit)` : webglAccumulate.checked ? `accumulating drawing (${mountedAccumulationLength} samples)` : 'current marker only'}.`
     : '';
   const trail = selectedRenderer !== 'webgl' && selectedRenderer !== 'dom' && trailInput.checked
     ? ` ${trailDescription()}.` : '';
   status.textContent = `${motionSelect.selectedOptions[0].text} on ${rendererTabs.find((tab) => tab.dataset.renderer === selectedRenderer)!.textContent!.trim()}; ${fitSelect.value} at ${zoomInput.value}×, position ${offsetXValue.value}/${offsetYValue.value}, ${overflow}.${webgl}${trail}`;
   if (webglController?.isPaintFull() && webglPaint.checked) status.textContent += paintLimitBehavior.value === 'pause'
-    ? ' Paint limit reached; clear or reset to paint again.'
+    ? ' Paint limit reached.'
     : ' Paint capacity reached; the oldest paint is replaced as motion continues.';
 };
 
+const updatePlayback = (): void => {
+  const active = document.activeElement;
+  const paintFull = Boolean(webglController?.isPaintFull() && mountedPaintLimitBehavior === 'pause');
+  pauseButton.textContent = manuallyPaused ? 'Resume' : 'Pause';
+  pauseButton.disabled = !controller || paintFull;
+  resetButton.disabled = !controller;
+  clearDrawingButton.disabled = !webglController;
+  const note = !controller
+    ? `Playback is unavailable.${playbackFailure ? ` ${playbackFailure}` : ''}`
+    : paintFull
+      ? 'Clear the drawing to resume. Reset starts the motion over and can refill the paint limit.'
+      : '';
+  if (playbackNote.textContent !== note) playbackNote.textContent = note;
+  playbackNote.hidden = !note;
+  if (active instanceof HTMLButtonElement && active.disabled && [pauseButton, resetButton, clearDrawingButton].includes(active)) {
+    const next = paintFull ? clearDrawingButton : defaultsButton;
+    next.focus({ preventScroll: true });
+  }
+};
+
 const mount = (): boolean => {
+  let replacingController = false;
   try {
     const motionName = motionSelect.value as MotionName;
     const motion = createMotion(motionName);
-    motionBounds = motion.bounds;
-    updateAvailability(motion);
-    setBoundsInputs(cameraForView()?.bounds ?? motion.bounds);
-    const framing = readFraming();
     const markerScale = readMarkerScale();
-    const maxSamples = trailInput.checked && !trailInput.disabled ? readTrailLimit() : 128;
-    const accumulationMaxSamples = selectedRenderer === 'webgl' && (webglAccumulate.checked || webglPaint.checked) ? readAccumulationLimit() : 12000;
+    const framing = readFraming(markerScale);
+    const sourceBounds = framing.bounds ?? motion.bounds;
+    if (!readableSpan(sourceBounds.minX, sourceBounds.maxX) || !readableSpan(sourceBounds.minY, sourceBounds.maxY)) {
+      throw new RangeError('The motion bounds must fit a finite view.');
+    }
+    const hasTrail = usesTrail();
+    const maxSamples = hasTrail ? readTrailLimit() : 128;
+    const retainsSamples = selectedRenderer === 'webgl' && (webglAccumulate.checked || webglPaint.checked);
+    const accumulationMaxSamples = retainsSamples ? readAccumulationLimit() : 12000;
     const paint = selectedRenderer === 'webgl' && webglPaint.checked ? {
       maxSamples: accumulationMaxSamples,
       initialSteps: readPaintInitialSteps(),
       limitBehavior: paintLimitBehavior.value as 'pause' | 'trim-oldest',
     } : false;
+    replacingController = true;
     disposeCurrent();
-    const renderer = selectedRenderer as RendererName;
+    const renderer = selectedRenderer;
     activeMotionKind = motion.kind;
+    motionBounds = motion.bounds;
     activeStage(renderer);
+    updateAvailability(motion);
+    setBoundsInputs(cameraForView()?.bounds ?? motion.bounds);
+    mountedPaintLimitBehavior = paintLimitBehavior.value;
     applyMarkerStyle();
     activeFraming = framing;
 
@@ -615,12 +702,12 @@ const mount = (): boolean => {
       webglController = renderInitialWebGLFrame(() => animateWebGL(webglCanvas, motion, {
         framing, markerScale, autoplay: !manuallyPaused, lighting: spatialView() && webglLighting.checked,
         camera: cameraForView(), accumulate: webglAccumulate.checked ? { maxSamples: accumulationMaxSamples } : false,
-        trail: trailInput.checked ? { maxSamples, width: 2 } : false,
+        trail: webglTrail.checked ? { maxSamples, width: 2 } : false,
         paint,
         onPaintLimit() {
           manuallyPaused = true;
           if (webglController) {
-            pauseButton.textContent = 'Resume';
+            updatePlayback();
             updateStatus();
           }
         },
@@ -667,44 +754,63 @@ const mount = (): boolean => {
       });
     }
     activeMotionName = motionName;
-    mountedPaintInitialSteps = paintInitialSteps.value;
-    mountedPaintLimitBehavior = paintLimitBehavior.value;
-    pauseButton.textContent = manuallyPaused ? 'Resume' : 'Pause';
+    if (hasTrail) mountedTrailLength = trailLengthInput.value;
+    else {
+      trailLengthInput.value = mountedTrailLength;
+      clearFieldError(trailLengthInput);
+    }
+    if (retainsSamples) mountedAccumulationLength = accumulationLengthInput.value;
+    else {
+      accumulationLengthInput.value = mountedAccumulationLength;
+      clearFieldError(accumulationLengthInput);
+    }
+    if (paint) mountedPaintInitialSteps = paintInitialSteps.value;
+    mountedWebGLHistory = webglHistory.find((radio) => radio.checked)!;
+    playbackFailure = '';
+    updatePlayback();
     updateStatus();
     return true;
   } catch (error) {
-    status.textContent = error instanceof Error ? error.message : String(error);
+    status.textContent = errorMessage(error);
+    if (replacingController) {
+      playbackFailure = errorMessage(error);
+      updatePlayback();
+    }
     return false;
   }
+};
+
+const applyFraming = (framing: Framing): void => {
+  controller?.setFraming(framing);
+  activeFraming = framing;
+  staticPath?.update(framing);
 };
 
 const updateFraming = (): void => {
   updateOutputs();
   try {
-    const framing = readFraming();
-    controller?.setFraming(framing);
-    activeFraming = framing;
-    staticPath?.update(framing);
+    applyFraming(readFraming());
     updateStatus();
   } catch (error) {
-    status.textContent = error instanceof Error ? error.message : String(error);
+    status.textContent = errorMessage(error);
   }
 };
 
-const mountParameterChange = (apply: () => void, revert: () => void): boolean => {
+const mountParameterChange = (
+  control: HTMLInputElement | HTMLSelectElement, apply: () => void, revert: () => void,
+): boolean => {
   const previousCamera = draggedCamera;
   const previousCameraChoice = webglCamera.value;
-  const previousBounds = motionBounds;
-  const previousBoundsValues = Object.values(boundsInputs).map((input) => input.value);
   apply();
-  if (mount()) return true;
+  if (mount()) {
+    clearFieldError(control);
+    return true;
+  }
   // Failed validation retains the old source; controls must describe that source.
   revert();
   draggedCamera = previousCamera;
   webglCamera.value = previousCameraChoice;
-  motionBounds = previousBounds;
-  updateAvailability({ kind: activeMotionKind });
-  Object.values(boundsInputs).forEach((input, index) => { input.value = previousBoundsValues[index]; });
+  rejectChange(control, `Change rejected. ${status.textContent}`);
   return false;
 };
 
@@ -722,7 +828,7 @@ const appendChoiceParameter = <Value extends string>(
   select.addEventListener('change', () => {
     const option = options.find((candidate) => candidate.value === select.value);
     if (!option) return;
-    if (mountParameterChange(() => update(option.value), () => {
+    if (mountParameterChange(select, () => update(option.value), () => {
       update(value);
       select.value = value;
     })) value = option.value;
@@ -740,6 +846,7 @@ const renderParameterControls = (): void => {
     label.textContent = definition.label;
     const input = document.createElement('input');
     input.type = 'number';
+    input.id = `parameter-${definition.key}`;
     input.required = true;
     if (definition.description) input.title = definition.description;
     input.step = String(definition.step ?? 'any');
@@ -747,23 +854,34 @@ const renderParameterControls = (): void => {
     if (definition.max !== undefined) input.max = String(definition.max);
     input.value = String(values[definition.key]);
     input.dataset.parameter = definition.key;
+    input.addEventListener('input', () => clearFieldError(input));
     input.addEventListener('change', () => {
       const candidate = input.valueAsNumber;
       const belowMinimum = definition.min !== undefined && (definition.minExclusive ? candidate <= definition.min : candidate < definition.min);
       const aboveMaximum = definition.max !== undefined && (definition.maxExclusive ? candidate >= definition.max : candidate > definition.max);
       if (!input.checkValidity() || !Number.isFinite(candidate) || belowMinimum || aboveMaximum) {
         input.value = String(values[definition.key]);
-        status.textContent = `${definition.label} is outside its allowed range.`;
+        const bounds = [
+          definition.min === undefined ? undefined : `${definition.minExclusive ? 'greater than' : 'at least'} ${definition.min}`,
+          definition.max === undefined ? undefined : `${definition.maxExclusive ? 'less than' : 'at most'} ${definition.max}`,
+        ].filter(Boolean);
+        const requirement = bounds.length ? ` ${bounds.join(' and ')}` : '';
+        const type = definition.step === 1 ? 'a whole number' : 'a finite number';
+        status.textContent = `${definition.label} is outside its allowed range. Enter ${type}${requirement}.`;
+        rejectChange(input, status.textContent);
         return;
       }
       const previousValue = values[definition.key];
-      mountParameterChange(() => { values[definition.key] = candidate; }, () => {
+      mountParameterChange(input, () => { values[definition.key] = candidate; }, () => {
         values[definition.key] = previousValue;
         input.value = String(previousValue);
       });
     });
     label.append(input);
-    parameterControls.append(label);
+    const row = document.createElement('div');
+    row.setAttribute('data-field-row', '');
+    row.append(label);
+    parameterControls.append(row);
   }
   if (name === 'helix') {
     appendChoiceParameter('rotationDirection', 'Rotation direction', helixRotationOptions, helixRotationDirection, (value) => {
@@ -783,37 +901,42 @@ for (const control of [depthStrengthInput, clampMarkerScaleInput, minMarkerScale
     minMarkerScaleInput.disabled = maxMarkerScaleInput.disabled = !clampMarkerScaleInput.checked;
     try {
       const markerScale = readMarkerScale();
-      readFraming(); // Validate framing before applying either presentation change.
+      const framing = readFraming(markerScale);
       controller?.setMarkerScale(markerScale);
-      updateFraming();
+      applyFraming(framing);
+      updateStatus();
     } catch (error) {
-      status.textContent = error instanceof Error ? error.message : String(error);
+      status.textContent = errorMessage(error);
     }
   });
 }
 
 motionSelect.addEventListener('change', () => {
-  try {
-    readMarkerScale();
-  } catch (error) {
-    motionSelect.value = activeMotionName;
-    status.textContent = error instanceof Error ? error.message : String(error);
-    return;
-  }
-  hasExplicitMotion = true;
+  const previousView = webglView.value;
+  const previousCamera = draggedCamera;
+  const previousCameraChoice = webglCamera.value;
+  const hadCustomBounds = customBounds.checked;
   if (selectedRenderer === 'webgl') defaultWebGLCoordinates();
   draggedCamera = undefined;
   webglCamera.value = cameraPreset;
   customBounds.checked = false;
-  for (const input of Object.values(boundsInputs)) input.disabled = true;
-  renderParameterControls();
-  mount();
+  if (mount()) {
+    hasExplicitMotion = true;
+    clearFieldError(motionSelect);
+    renderParameterControls();
+  } else {
+    motionSelect.value = activeMotionName;
+    webglView.value = previousView;
+    draggedCamera = previousCamera;
+    webglCamera.value = previousCameraChoice;
+    customBounds.checked = hadCustomBounds;
+    updateAvailability({ kind: activeMotionKind });
+    rejectChange(motionSelect, `Motion change rejected. ${status.textContent}`);
+  }
 });
 const selectRenderer = (renderer: RendererName): void => {
   if (selectedRenderer === renderer) return;
   const previous = selectedRenderer;
-  const previousAccumulation = webglAccumulate.checked;
-  const previousPaint = webglPaint.checked;
   const previousView = webglView.value;
   const previousMotion = motionSelect.value as MotionName;
   const previousDraggedCamera = draggedCamera;
@@ -827,7 +950,6 @@ const selectRenderer = (renderer: RendererName): void => {
     renderParameterControls();
   }
   if (renderer === 'webgl') defaultWebGLCoordinates();
-  if (renderer === 'webgl' && trailInput.checked) { webglAccumulate.checked = false; webglPaint.checked = false; }
   if (!mount() && required<HTMLElement>(`#panel-${renderer}`).hidden) {
     // Validation failed before the panel switch. Keep selection and controls
     // coherent even if the current renderer could not create a controller.
@@ -836,8 +958,6 @@ const selectRenderer = (renderer: RendererName): void => {
     if (motionChanged) renderParameterControls();
     draggedCamera = previousDraggedCamera;
     webglCamera.value = previousCameraOption;
-    webglAccumulate.checked = previousAccumulation;
-    webglPaint.checked = previousPaint;
     webglView.value = previousView;
     updateAvailability({ kind: activeMotionKind });
     activeStage(previous);
@@ -881,29 +1001,67 @@ for (const control of [colorInput, sizeInput]) control.addEventListener('change'
   updateOutputs();
   if (webglController) updateFraming(); else mount();
 });
-pathInput.addEventListener('change', mount);
-trailInput.addEventListener('change', () => {
-  if (selectedRenderer === 'webgl' && trailInput.checked) { webglAccumulate.checked = false; webglPaint.checked = false; }
-  mount();
-});
-trailLengthInput.addEventListener('change', mount);
-webglAccumulate.addEventListener('change', () => {
-  if (webglAccumulate.checked) { trailInput.checked = false; webglPaint.checked = false; }
-  mount();
-});
-accumulationLengthInput.addEventListener('change', mount);
-paintInitialSteps.addEventListener('change', () => {
-  if (!mount()) paintInitialSteps.value = mountedPaintInitialSteps;
-});
-paintLimitBehavior.addEventListener('change', () => {
-  if (!mount()) {
-    paintLimitBehavior.value = mountedPaintLimitBehavior;
-    updateAvailability({ kind: activeMotionKind });
+pathInput.addEventListener('change', () => {
+  if (mount()) clearFieldError(pathInput);
+  else {
+    pathInput.checked = !pathInput.checked;
+    rejectChange(pathInput, `Path change rejected. ${status.textContent}`);
   }
 });
-webglPaint.addEventListener('change', () => {
-  if (webglPaint.checked) { trailInput.checked = false; webglAccumulate.checked = false; }
+trailInput.addEventListener('change', () => {
+  (trailInput.checked ? webglTrail : webglCurrent).checked = true;
+  if (mount()) clearFieldError(trailInput);
+  else {
+    trailInput.checked = !trailInput.checked;
+    mountedWebGLHistory.checked = true;
+    rejectChange(trailInput, `Trail change rejected. ${status.textContent}`);
+  }
+});
+for (const radio of webglHistory) {
+  radio.addEventListener('change', () => {
+    const previousTrail = trailInput.checked;
+    trailInput.checked = webglTrail.checked;
+    if (mount()) webglHistory.forEach(clearFieldError);
+    else {
+      const wasFocused = document.activeElement === radio;
+      mountedWebGLHistory.checked = true;
+      trailInput.checked = previousTrail;
+      rejectChange(radio, `History change rejected. ${status.textContent}`);
+      if (wasFocused) mountedWebGLHistory.focus({ preventScroll: true });
+    }
+  });
+}
+trailLengthInput.addEventListener('change', () => {
+  try { readTrailLimit(); }
+  catch (error) { status.textContent = errorMessage(error); return; }
   mount();
+});
+accumulationLengthInput.addEventListener('change', () => {
+  try { readAccumulationLimit(); }
+  catch (error) { status.textContent = errorMessage(error); return; }
+  mount();
+});
+paintInitialSteps.addEventListener('input', () => clearFieldError(paintInitialSteps));
+paintInitialSteps.addEventListener('change', () => {
+  clearFieldError(paintInitialSteps);
+  try { readPaintInitialSteps(); }
+  catch (error) {
+    paintInitialSteps.value = mountedPaintInitialSteps;
+    status.textContent = errorMessage(error);
+    return;
+  }
+  if (!mount()) {
+    paintInitialSteps.value = mountedPaintInitialSteps;
+    rejectChange(paintInitialSteps, `Initial steps change rejected. ${status.textContent}`);
+  }
+});
+paintLimitBehavior.addEventListener('change', () => {
+  if (mount()) clearFieldError(paintLimitBehavior);
+  else {
+    paintLimitBehavior.value = mountedPaintLimitBehavior;
+    rejectChange(paintLimitBehavior, `Paint limit policy change rejected. ${status.textContent}`);
+    updateAvailability({ kind: activeMotionKind });
+  }
 });
 webglShape.addEventListener('change', updateFraming);
 webglLighting.addEventListener('change', () => {
@@ -930,8 +1088,9 @@ for (const control of [webglView, webglCamera]) control.addEventListener('change
     webglController.setLighting(spatialView() && webglLighting.checked);
     if (hadCustomBounds || control === webglView) updateFraming();
     else updateStatus();
+    updatePlayback();
   } catch (error) {
-    status.textContent = error instanceof Error ? error.message : String(error);
+    status.textContent = errorMessage(error);
   }
 });
 
@@ -951,7 +1110,7 @@ webglCanvas.addEventListener('pointermove', (event) => {
   cameraDrag.x = event.clientX;
   cameraDrag.y = event.clientY;
   try { rotateCamera(dx, dy); }
-  catch (error) { endCameraDrag(); status.textContent = error instanceof Error ? error.message : String(error); }
+  catch (error) { endCameraDrag(); status.textContent = errorMessage(error); }
   event.preventDefault();
 });
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
@@ -969,32 +1128,37 @@ webglCanvas.addEventListener('keydown', (event) => {
 clearDrawingButton.addEventListener('click', () => {
   webglController?.clear();
   drawingCleared = true;
+  updatePlayback();
   updateStatus();
   status.textContent += ' Drawing cleared; motion time is unchanged.';
 });
-customBounds.addEventListener('change', () => {
-  for (const input of Object.values(boundsInputs)) input.disabled = !customBounds.checked;
+const updateBounds = (): void => {
+  // Report errors in this section even when another section is also invalid.
+  try { readBounds(); }
+  catch (error) { status.textContent = errorMessage(error); return; }
   updateFraming();
+};
+customBounds.addEventListener('change', () => {
+  for (const input of Object.values(boundsInputs)) {
+    input.disabled = !customBounds.checked;
+    if (input.disabled) clearFieldError(input);
+  }
+  updateBounds();
 });
-for (const input of Object.values(boundsInputs)) input.addEventListener('change', updateFraming);
+for (const input of Object.values(boundsInputs)) input.addEventListener('change', updateBounds);
 
 pauseButton.addEventListener('click', () => {
-  if (!controller) return;
-  if (webglPaint.checked && paintLimitBehavior.value === 'pause' && webglController?.isPaintFull()) { updateStatus(); return; }
-  if (manuallyPaused) {
-    controller.resume();
-    manuallyPaused = false;
-    pauseButton.textContent = 'Pause';
-  } else {
-    controller.pause();
-    manuallyPaused = true;
-    pauseButton.textContent = 'Resume';
-  }
+  if (!controller || pauseButton.disabled) return;
+  if (manuallyPaused) controller.resume();
+  else controller.pause();
+  manuallyPaused = !manuallyPaused;
+  updatePlayback();
 });
 resetButton.addEventListener('click', () => {
   clearTrail?.();
   if (webglController) renderInitialWebGLFrame(() => webglController?.reset());
   else controller?.reset();
+  updatePlayback();
   updateStatus();
 });
 defaultsButton.addEventListener('click', () => {
@@ -1018,7 +1182,7 @@ defaultsButton.addEventListener('click', () => {
   minMarkerScaleInput.value = '0.25';
   maxMarkerScaleInput.value = '1';
   trailInput.checked = false;
-  trailLengthInput.value = '128';
+  trailLengthInput.value = mountedTrailLength = '128';
   pathInput.checked = false;
   defaultWebGLCoordinates();
   webglCamera.value = 'oblique';
@@ -1026,14 +1190,17 @@ defaultsButton.addEventListener('click', () => {
   draggedCamera = undefined;
   webglShape.value = 'circle';
   webglLighting.checked = false;
-  webglAccumulate.checked = false;
-  webglPaint.checked = false;
+  webglCurrent.checked = true;
   paintInitialSteps.value = paintInitialSteps.defaultValue;
   paintLimitBehavior.value = 'pause';
-  accumulationLengthInput.value = '12000';
+  accumulationLengthInput.value = mountedAccumulationLength = '12000';
   customBounds.checked = false;
   for (const input of Object.values(boundsInputs)) input.disabled = true;
+  for (const control of document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input[aria-invalid], select[aria-invalid]')) {
+    clearFieldError(control);
+  }
   updateOutputs();
+  syncRanges();
   renderParameterControls();
   mount();
   defaultsButton.focus({ preventScroll: true });

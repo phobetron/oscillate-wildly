@@ -6,6 +6,10 @@ The playground demonstrates library integration and lets you compare renderers.
 Its controls and camera interaction belong to the example application; importing
 the library does not create a user interface.
 
+Open a settings section to edit it in place. Multiple sections can stay open.
+Use Up and Down to move between section headings, Home and End to jump to
+the first or last heading, and Enter or Space to expand or collapse one.
+
 ## Renderer and motion
 
 Select WebGL, Canvas 2D, DOM or SVG. Arrow keys, Home and End move focus between
@@ -21,8 +25,9 @@ colors they were drawn with.
 
 The motion controls expose factory parameters, including numerical initial
 conditions, model speed and runaway limits. Changing the motion or its equation
-parameters restarts it while preserving manual pause. Invalid inputs leave the
-current animation and committed settings intact. Defaults and valid ranges are
+parameters restarts it while preserving manual pause. Invalid changes show
+an explanation beside the affected control and preserve the current animation
+and committed settings. Defaults and valid ranges are
 listed in the [motion reference](./motions.md).
 
 Helix rotation and flow are independent. Their flow names match the planar view
@@ -64,15 +69,17 @@ Projection remains orthographic and does not auto-fit the trajectory.
 ## Trails, accumulation and paint
 
 Canvas 2D and SVG can show a bounded trail and, for analytic motions, a complete
-path. DOM has neither helper. WebGL offers three mutually exclusive history
-modes: a connected tail, retained individual markers, or ribbon paint.
+path. DOM has neither helper. WebGL lets you choose one drawing mode at a time:
+current marker, connected trail, retained individual markers, or ribbon paint.
+The trail selection and sample length are shared with Canvas 2D and SVG.
 
 **Tail length (samples)** controls the retained history, not wall-clock duration.
 **Retained samples / paint limit** bounds accumulated markers or painted samples.
 Paint defaults to **Pause** at the limit, preserving the whole stroke. **Trim
-oldest** keeps motion running and removes the oldest paint. Clearing replenishes
-the budget; resuming then continues at the existing motion time. Reset also
-restarts the motion.
+oldest** keeps motion running and removes the oldest paint. **Resume** is
+disabled while paint is paused at capacity. Clearing allows motion to resume at
+the existing time. Reset restarts the motion and may refill the budget if
+initial steps are configured.
 
 **Initial steps** adds fixed 1/120-second motion steps after the starting sample
 when ribbon paint starts or resets. The playground accepts 0 to 120,000 steps

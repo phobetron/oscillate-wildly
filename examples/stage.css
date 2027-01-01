@@ -1,4 +1,3 @@
-.stage-shell { aspect-ratio: 16 / 9; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--muted); }
 .stage { display: block; width: 100%; height: 100%; }
 .stage-shell canvas {
   background-image:

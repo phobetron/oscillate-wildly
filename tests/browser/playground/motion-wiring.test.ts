@@ -45,7 +45,7 @@ test('Duffing cylindrical projection remains continuous across forcing phase wra
   await webglChange('#webgl-view', 'spatial');
   await webglChange('#webgl-camera', 'front');
 
-  await webglChange('#webgl-accumulate', false);
+  await webglChange('#webgl-current', true);
   await webglChange('#parameter-controls [data-parameter="angularFrequency"]', 10);
   await webglChange('#parameter-controls [data-parameter="timeScale"]', 2.4);
   assert.equal((await webglReadout()).time, 0);

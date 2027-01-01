@@ -33,6 +33,7 @@ test('theme follows live system changes until an explicit choice, then survives 
 
   await page.getByRole('tab', { name: 'Canvas 2D' }).click();
   await page.selectOption('#motion', 'ellipse');
+  await page.locator('#projection-config > summary').click();
   await page.selectOption('#fit', 'cover');
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
 
@@ -79,6 +80,8 @@ test('a blocked preference store leaves the toggle usable for the current page',
 
 test('range labels, disabled bounds and invalid inputs remain clear in both themes', async ({ page }) => {
   await page.goto('/');
+  await page.locator('#projection-config > summary').click();
+  await page.locator('#marker-config > summary').click();
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme });
     await expectTheme(page, colorScheme);
@@ -96,7 +99,7 @@ test('range labels, disabled bounds and invalid inputs remain clear in both them
   }
 });
 
-test('every renderer fits at 320px with its stage above settings in both themes', async ({ page }) => {
+test('every renderer spans the mobile viewport above inset settings in both themes', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 812 });
   await page.emulateMedia({ colorScheme: 'light' });
   await page.goto('/');
@@ -113,6 +116,11 @@ test('every renderer fits at 320px with its stage above settings in both themes'
         await expect(settings).toBeVisible();
         const stageBox = await stage.boundingBox();
         const settingsBox = await settings.boundingBox();
+        const surface = (await stage.locator('.stage').boundingBox())!;
+        expect([surface.x, surface.width]).toEqual([0, 320]);
+        await expect(stage).toHaveCSS('border-radius', '0px');
+        await expect(stage).toHaveCSS('border-width', '0px');
+        expect(settingsBox!.x).toBeGreaterThan(0);
         expect(stageBox!.y + stageBox!.height).toBeLessThanOrEqual(settingsBox!.y);
         const { scrollWidth, clientWidth } = await page.locator('html').evaluate((root) => ({
           scrollWidth: root.scrollWidth,
@@ -133,6 +141,7 @@ test('the preview follows the theme until a custom marker color is chosen', asyn
   await page.locator('#pause').click();
   await page.locator('#tab-canvas').click();
   await page.selectOption('#motion', 'ellipse');
+  await page.locator('#history-config > summary').click();
   await page.locator('#show-path').check();
   const canvas = page.locator('#canvas-stage');
   const markerPixels = () => canvas.evaluate((element: HTMLCanvasElement) => {

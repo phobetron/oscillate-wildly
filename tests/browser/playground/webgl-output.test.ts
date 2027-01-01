@@ -11,12 +11,13 @@ test.beforeEach(async ({ page }) => {
 test('planar appearance, trails and accumulation redraw pixels while preserving pause and time', async ({ page }) => {
   const { change: webglChange, click: webglClick, readout: webglReadout, animate: animateWebGLFor } = await webglControls(page);
   await webglChange('#motion', 'ellipse');
-  assert.equal(await page.locator('#show-trail').isDisabled(), false);
+  assert.equal(await page.locator('#webgl-trail').isDisabled(), false);
   assert.equal(await page.locator('#show-path').isDisabled(), true);
   assert.equal(await page.locator('#clear-drawing').isDisabled(), false);
   assert.equal(await page.locator('#webgl-camera').isDisabled(), true);
   assert.equal(await page.locator('#webgl-view option[value="spatial"]').evaluate((option: HTMLOptionElement) => option.disabled), true);
   await webglChange('#parameter-controls [data-parameter="periodSeconds"]', 1);
+  await page.locator('#projection-config > summary').click();
   await page.selectOption('#fit', 'contain');
   const circle = await webglChange('#marker-size', 24);
   assert.ok(circle.count > 0, 'Paused WebGL example must paint a marker');
@@ -31,7 +32,7 @@ test('planar appearance, trails and accumulation redraw pixels while preserving 
   assert.ok(singleFrame.count > 0, 'Planar example must animate and paint');
   assert.ok((await webglReadout()).time > pausedWebGL.time);
   assert.equal(await page.locator('#webgl-lighting').isDisabled(), true, 'Lighting control is available for the 3D view');
-  await webglChange('#show-trail', true);
+  await webglChange('#webgl-trail', true);
   assert.equal(await page.locator('#webgl-accumulate').isChecked(), false);
   assert.equal(await page.locator('#trail-length').isDisabled(), false);
   await webglChange('#trail-length', 16);
@@ -49,7 +50,7 @@ test('planar appearance, trails and accumulation redraw pixels while preserving 
   assert.equal((await webglClick('#clear-drawing')).count, 0, 'Clear removes the WebGL tail and marker');
   assert.deepEqual(await webglReadout(), beforeTrailClear, 'Tail clear preserves motion time and manual pause');
   await webglChange('#webgl-accumulate', true);
-  assert.equal(await page.locator('#show-trail').isChecked(), false);
+  assert.equal(await page.locator('#webgl-trail').isChecked(), false);
   assert.equal(await page.locator('#trail-length').isDisabled(), true);
   assert.equal(await page.locator('#accumulation-length').isDisabled(), false);
   assert.equal(await page.locator('#accumulation-length').inputValue(), '12000');

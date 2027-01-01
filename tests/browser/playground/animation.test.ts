@@ -41,6 +41,7 @@ test('pause freezes output, framing redraws the paused frame, and resume advance
   await page.click('#pause');
   const paused = (await domFrames(page))[0];
   expect(new Set(await domFrames(page))).toEqual(new Set([paused]));
+  await page.locator('#projection-config > summary').click();
   await page.locator('#offset-x').fill('0.2');
   await expect(page.locator('#pause')).toHaveText('Resume');
   const reframed = await domFrames(page);
@@ -63,6 +64,7 @@ test('reduced motion stops output and preference recovery resumes it', async ({ 
 test('SVG path and trail controls create geometry and bound retained history', async ({ page }) => {
   await page.locator('#tab-svg').click();
   await page.selectOption('#motion', 'ellipse');
+  await page.locator('#history-config > summary').click();
   await page.locator('#show-path').check();
   await expect(page.locator('#svg-full-path')).toHaveAttribute('d', /^M/);
   await page.locator('#show-trail').check();
@@ -96,6 +98,7 @@ for (const renderer of ['dom', 'svg'] as const) {
     await page.locator(`#tab-${renderer}`).click();
     await page.click('#pause');
     await page.selectOption('#motion', 'ellipse');
+    await page.locator('#marker-config > summary').click();
     await page.locator('#marker-size').fill('24');
     const scale = () => page.locator(renderer === 'dom' ? '#dom-marker' : '#svg-marker').evaluate((element) => {
       const transform = element instanceof SVGElement ? element.getAttribute('transform') : (element as HTMLElement).style.transform;

@@ -1,5 +1,7 @@
 @import "./tokens.css";
 @import "./controls.css";
+@import "./layout.css";
+@import "./settings.css";
 
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -11,22 +13,3 @@ body {
   background: var(--background);
   container-type: inline-size;
 }
-
-fieldset {
-  min-inline-size: 0;
-  margin: 0;
-  padding: 1rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
-  background: var(--card);
-}
-
-legend {
-  float: inline-start;
-  margin-block-end: 1rem;
-  inline-size: 100%;
-  padding: 0;
-  font-weight: 600;
-}
-
-fieldset > * + * { clear: both; margin-block-start: 1rem; }

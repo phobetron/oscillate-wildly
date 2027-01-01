@@ -7,6 +7,7 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/');
   await page.locator('#pause').click();
   await expect(page.locator('#pause')).toHaveText('Resume');
+  await page.locator('#history-config > summary').click();
 });
 
 test('initial paint steps prefill a paused ribbon on mount and reset', async ({ page }) => {
@@ -29,6 +30,8 @@ test('initial paint steps prefill a paused ribbon on mount and reset', async ({ 
   for (const invalid of [-1, 1.5, '', 120001]) {
     await change('#paint-initial-steps', invalid);
     await expect(initialSteps).toHaveValue('30');
+    await expect(initialSteps).toHaveAttribute('aria-invalid', 'true');
+    await expect(initialSteps).toHaveAccessibleDescription(/initial steps must be a whole number/i);
     await expect(page.locator('#status')).toContainText('Initial steps must be a whole number');
     assert.deepEqual(await readout(), paused);
   }
@@ -40,6 +43,7 @@ test('initial paint steps prefill a paused ribbon on mount and reset', async ({ 
 
   await page.locator('#tab-canvas').click();
   await expect(page.locator('#paint-initial-steps')).toBeHidden();
+  await expect(page.locator('#history-config .field-error')).toHaveCount(0);
   await page.locator('#tab-webgl').click();
   await expect(initialSteps).toHaveValue('30');
   assert.deepEqual(await readout(), paused);
@@ -74,7 +78,13 @@ test('initial paint steps honor both paint limit policies', async ({ page }) => 
   assert.ok(capped.count > 0);
   assert.notEqual(capped.hash, rolled.hash);
   await expect(page.locator('#status')).toContainText('Paint limit reached');
-  await page.locator('#pause').click();
+  await expect(page.locator('#pause')).toBeDisabled();
+  await expect(page.locator('#pause')).toHaveAccessibleDescription(/clear the drawing to resume/i);
+  await page.locator('#reset').click();
+  await expect(page.locator('#pause')).toBeDisabled();
+  assert.deepEqual(await readout(), stopped);
+  await page.locator('#clear-drawing').click();
+  await expect(page.locator('#pause')).toBeEnabled();
   assert.deepEqual(await readout(), stopped);
 });
 
@@ -87,7 +97,7 @@ test('paint retains deposited geometry through appearance and camera changes', a
   await webglChange('#webgl-lighting', false);
   await webglChange('#webgl-paint', true);
   assert.equal(await page.locator('#webgl-accumulate').isChecked(), false);
-  assert.equal(await page.locator('#show-trail').isChecked(), false);
+  await expect(page.locator('#webgl-trail')).not.toBeChecked();
   assert.equal(await page.locator('#accumulation-length').isDisabled(), false);
   const ribbonRaster = await animateWebGLFor(0.3);
   const ribbonTime = await webglReadout();
@@ -117,18 +127,22 @@ test('paint retains deposited geometry through appearance and camera changes', a
     });
     const timeout = setTimeout(() => { observer.disconnect(); reject(new Error('Brush did not pause at its paint limit')); }, 5000);
     observer.observe(pause, { childList: true, subtree: true, characterData: true });
+    pause.focus();
     pause.click();
   }));
   assert.ok(cappedBrush.count > 0, 'The example retains painted geometry when the budget fills');
   assert.match((await page.locator('#status').textContent())!, /Paint limit reached/);
   const stoppedBrush = await webglReadout();
-  await page.locator('#pause').click();
+  await expect(page.locator('#pause')).toBeDisabled();
+  await expect(page.locator('#clear-drawing')).toBeFocused();
   assert.deepEqual(await webglReadout(), stoppedBrush, 'Full brush cannot resume and overwrite its beginning');
   await webglChange('#accumulation-length', 0);
+  await expect(page.locator('#accumulation-length')).toHaveAccessibleDescription(/positive safe integer/);
   await webglChange('#paint-limit-behavior', 'trim-oldest');
+  await expect(page.locator('#paint-limit-behavior')).toHaveAccessibleDescription(/policy change rejected/i);
   assert.equal(await page.locator('#paint-limit-behavior').inputValue(), 'pause', 'Failed remount restores the applied limit policy');
   assert.deepEqual(await webglReadout(), stoppedBrush, 'Invalid remount preserves the paused paint controller');
-  await page.locator('#pause').click();
+  await expect(page.locator('#pause')).toBeDisabled();
   assert.deepEqual(await webglReadout(), stoppedBrush, 'Failed trim switch keeps the full-paint resume guard');
   await webglChange('#accumulation-length', 3);
   assert.equal((await webglClick('#clear-drawing')).count, 0, 'Clear removes the completed brush painting');
@@ -136,6 +150,7 @@ test('paint retains deposited geometry through appearance and camera changes', a
   assert.equal(await page.locator('#paint-limit-behavior').isVisible(), true);
   assert.equal(await page.locator('#paint-limit-behavior').inputValue(), 'pause');
   await webglChange('#paint-limit-behavior', 'trim-oldest');
+  await expect(page.locator('#paint-limit-behavior')).not.toHaveAttribute('aria-invalid', 'true');
   const rollingBrush = await animateWebGLFor(0.25);
   assert.ok(rollingBrush.count > 0, 'Trim mode retains the most recent painted surface');
   assert.ok((await webglReadout()).time > 0.1, 'Trim mode keeps advancing beyond its three-sample budget');
@@ -147,7 +162,7 @@ test('paint retains deposited geometry through appearance and camera changes', a
   await animateWebGLFor(0.1);
   assert.ok((await webglReadout()).time > rollingTime.time, 'A full rolling brush can resume after a manual pause');
   await webglChange('#accumulation-length', 12000);
-  await webglChange('#webgl-paint', false);
+  await webglChange('#webgl-current', true);
   assert.equal(await page.locator('#paint-limit-behavior').isVisible(), false);
 
 });

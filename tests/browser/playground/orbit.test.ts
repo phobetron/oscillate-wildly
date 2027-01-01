@@ -15,7 +15,7 @@ test('mouse, touch and keyboard orbit reproject pixels and release pointer captu
   await webglChange('#motion', 'lissajous');
   await webglChange('#webgl-view', 'spatial');
   await webglChange('#webgl-camera', 'front');
-  await webglChange('#show-trail', true);
+  await webglChange('#webgl-trail', true);
   await webglChange('#trail-length', 32);
   await webglChange('#parameter-controls [data-parameter="periodSeconds"]', 4);
   await webglChange('#marker-size', 24);
@@ -109,5 +109,5 @@ test('mouse, touch and keyboard orbit reproject pixels and release pointer captu
   await page.mouse.up();
   assert.equal(await orbitStage.getAttribute('data-dragging'), null, 'Planar view does not capture drags');
   await page.evaluate(() => window.stopOrbitRecording());
-  await webglChange('#show-trail', false);
+  await webglChange('#webgl-current', true);
 });

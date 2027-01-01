@@ -48,9 +48,14 @@ export async function webglControls(page: Page) {
   });
   const change = (selector: string, value: string | number | boolean) => page.evaluate(({ selector, value }) => {
     const control = document.querySelector<HTMLInputElement | HTMLSelectElement>(selector)!;
-    if (control.type === 'checkbox') (control as HTMLInputElement).checked = value as boolean;
-    else control.value = String(value);
-    control.dispatchEvent(new Event('change', { bubbles: true }));
+    if (control.type === 'radio') {
+      if (value !== true) throw new Error('Select another history radio to change the mode');
+      control.click();
+    } else {
+      if (control.type === 'checkbox') (control as HTMLInputElement).checked = value as boolean;
+      else control.value = String(value);
+      control.dispatchEvent(new Event('change', { bubbles: true }));
+    }
     return window.demoWebGLPixels();
   }, { selector, value });
   const click = (selector: string) => page.evaluate((selector) => {

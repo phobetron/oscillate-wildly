@@ -24,11 +24,14 @@ meaning of its settings. The
 shows mounting, replacing and disposing controllers; it is not a hosted demo.
 
 The standalone playground uses native controls and local styles.
-`examples/ui/index.css` imports the theme tokens and control styles.
-The head script in `examples/index.html` sets the initial
-mode before paint, and `examples/ui/theme.ts` handles the toggle and system
-changes. Keep layout in `examples/styles.css` and renderer artwork in
-`examples/stage.css` so either can change independently of the UI.
+`examples/ui/` contains the same portable modules as the Light Sprite demo.
+Keep the files identical when updating shared controls, validation and layout.
+`index.css` imports the styles and `bindUI()` connects theme switching, range
+fills and keyboard navigation. The head script in `examples/index.html` sets
+the initial mode before paint. `examples/ui/theme.ts` handles the toggle and
+system changes. Keep playground-specific layout in `examples/styles.css` and
+renderer artwork in `examples/stage.css` so either can change independently
+of the UI.
 
 ## Build and validate
 

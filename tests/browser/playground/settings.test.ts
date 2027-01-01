@@ -38,6 +38,9 @@ test('renderer tabs support focus navigation and explicit keyboard activation', 
 
 test('shared settings and explicit motion survive renderer changes', async ({ page }) => {
   await page.selectOption('#motion', 'ellipse');
+  await page.locator('#projection-config > summary').click();
+  await page.locator('#marker-config > summary').click();
+  await page.locator('#history-config > summary').click();
   await page.selectOption('#fit', 'cover');
   await page.click('#pause');
   for (const renderer of ['canvas', 'dom', 'svg', 'webgl']) {
@@ -54,6 +57,7 @@ test('shared settings and explicit motion survive renderer changes', async ({ pa
 });
 
 test('failed renderer switch preserves mounted controls and recovers after correction', async ({ page }) => {
+  await page.locator('#projection-config > summary').click();
   await page.locator('#custom-bounds').check();
   await page.locator('#min-x').fill('');
   await page.locator('#tab-canvas').click();
@@ -74,6 +78,7 @@ test('unsupported WebGL can recover to Canvas after invalid settings are correct
   });
   await page.reload();
   await expect(page.locator('#status')).toContainText('WebGL rendering context');
+  await page.locator('#projection-config > summary').click();
   await page.locator('#custom-bounds').check();
   await page.locator('#min-x').fill('');
   await page.locator('#tab-canvas').click();
@@ -91,6 +96,7 @@ test('numeric parameter rollback preserves paused output and committed settings'
   const period = page.locator('[data-parameter="periodSeconds"]');
   const initial = await period.inputValue();
   const transform = await page.locator('#svg-marker').getAttribute('transform');
+  await page.locator('#marker-config > summary').click();
   await page.locator('#depth-strength').fill('-1');
   await page.locator('#depth-strength').press('Tab');
   await period.fill('0.75');
@@ -111,13 +117,26 @@ test('numeric parameter rollback preserves paused output and committed settings'
   await expect(period).toHaveValue(initial);
 });
 
-test('reconfiguring a control preserves keyboard focus', async ({ page }) => {
-  await page.locator('#show-trail').focus();
-  await page.keyboard.press('Space');
-  await expect(page.locator('#show-trail')).toBeFocused();
+test('WebGL history is one keyboard choice and other renderers keep independent paths', async ({ page }) => {
+  await page.locator('#history-config > summary').click();
+  const group = page.getByRole('radiogroup', { name: 'Drawing history' });
+  const current = group.getByRole('radio', { name: 'Current marker only' });
+  const trail = group.getByRole('radio', { name: 'Show trail' });
+  await expect(current).toBeChecked();
+  await current.press('ArrowRight');
+  await expect(trail).toBeFocused();
+  await expect(trail).toBeChecked();
+  await expect(current).not.toBeChecked();
+  await page.locator('#tab-svg').click();
+  await page.selectOption('#motion', 'ellipse');
   await expect(page.locator('#show-trail')).toBeChecked();
-  await page.keyboard.press('Space');
-  await expect(page.locator('#show-trail')).not.toBeChecked();
+  await page.locator('#show-path').check();
+  await expect(page.locator('#show-trail')).toBeChecked();
+  await page.locator('#tab-webgl').click();
+  await trail.press('ArrowLeft');
+  await expect(current).toBeFocused();
+  await expect(current).toBeChecked();
+  await expect(trail).not.toBeChecked();
 });
 
 test('renderer panels fit a narrow viewport', async ({ page }) => {
@@ -145,6 +164,7 @@ test('helix direction inputs move the paused seed to the named edge and reject f
     };
   });
   const before = await seed();
+  await page.locator('#marker-config > summary').click();
   await page.locator('#depth-strength').fill('-1');
   await page.locator('#depth-strength').press('Tab');
   await flow.selectOption('left-to-right');
@@ -171,4 +191,43 @@ test('helix direction inputs move the paused seed to the named edge and reject f
   await page.click('#defaults');
   await expect(rotation).toHaveValue('counter-clockwise');
   await expect(flow).toHaveValue('top-to-bottom');
+});
+
+test('settings expand in place beside the preview and retain their state across renderers', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 1000 });
+  const stage = page.locator('#panel-webgl .stage-shell');
+  const before = (await stage.boundingBox())!;
+  const motion = page.locator('#motion-config > summary');
+  const projection = page.locator('#projection-config > summary');
+  await motion.press('ArrowDown');
+  await expect(projection).toBeFocused();
+  await projection.press('Space');
+  await expect(page.locator('#fit')).toBeVisible();
+  await expect(page.locator('#motion')).toBeVisible();
+  expect(await stage.boundingBox()).toEqual(before);
+  const fields = (await page.locator('#projection-config').boundingBox())!;
+  expect(fields.x + fields.width).toBeLessThan(before.x);
+  await page.locator('#marker-config > summary').click();
+  for (const renderer of ['canvas', 'dom', 'svg', 'webgl']) {
+    await page.locator(`#tab-${renderer}`).click();
+    const settings = page.getByRole('region', { name: 'Library configuration' });
+    await expect(settings.locator('#marker-color')).toBeVisible();
+    await expect(settings.locator('#fit')).toBeVisible();
+    await expect(settings.locator('#motion')).toBeVisible();
+  }
+});
+
+test('compact preview stays visible above focused fields and sliders follow reset', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.locator('#projection-config > summary').click();
+  const zoom = page.getByRole('slider', { name: 'Zoom', exact: true });
+  await zoom.press('End');
+  await expect(zoom).toHaveValue('1.5');
+  await expect(zoom).toHaveCSS('--range-progress', '1');
+  const stage = (await page.locator('#webgl-stage').boundingBox())!;
+  expect(stage.y).toBeGreaterThanOrEqual(0);
+  expect(stage.y + stage.height).toBeLessThan((await zoom.boundingBox())!.y);
+  await page.locator('#defaults').click();
+  await expect(zoom).toHaveValue('1');
+  await expect(zoom).toHaveCSS('--range-progress', '0.5');
 });

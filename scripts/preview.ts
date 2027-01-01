@@ -18,8 +18,11 @@ try {
   await page.goto(server.url);
   await page.locator('#pause').click();
   await page.selectOption('#motion', 'lorenz');
+  await page.locator('#projection-config > summary').click();
   await page.selectOption('#webgl-view', 'spatial');
+  await page.locator('#shading-config > summary').click();
   await page.locator('#webgl-lighting').check();
+  await page.locator('#history-config > summary').click();
   await page.locator('#webgl-paint').check();
   const animate = async () => {
     await page.locator('#webgl-stage').scrollIntoViewIfNeeded();
@@ -36,7 +39,7 @@ try {
   await page.screenshot({ path: resolve(directory, 'dom.png'), fullPage: true });
   await page.locator('#tab-webgl').click();
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.locator('#webgl-paint').uncheck();
+  await page.locator('#webgl-current').check();
   await page.locator('#webgl-paint').check();
   await animate();
   await page.screenshot({ path: resolve(directory, 'mobile.png'), fullPage: true });
