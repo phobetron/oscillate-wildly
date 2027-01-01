@@ -152,7 +152,7 @@ framing, rendering callbacks, helper cleanup, server rendering and mounting.
 - [Playground controls](./docs/playground.md)
 - [Contributing and tests](./docs/development.md)
 
-The [playground source](https://github.com/phobetron/oscillate-wildly/tree/master/examples)
+The [playground source](https://github.com/phobetron/oscillate-wildly/tree/main/examples)
 is an integration example; it requires a local build to run. For problems or
 feature requests, use the [issue tracker](https://github.com/phobetron/oscillate-wildly/issues).
 The library is [MIT licensed](./LICENSE).

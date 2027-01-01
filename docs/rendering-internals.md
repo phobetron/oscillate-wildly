@@ -1,6 +1,6 @@
 # WebGL rendering internals
 
-This document serves contributors investigating rendering behavior and performance. The consumer contract is in [WebGL reference](./webgl.md); these storage layouts are implementation details rather than public APIs. The source of truth is [the shared controller](https://github.com/phobetron/oscillate-wildly/blob/master/src/webgl/controller.ts), [shared renderer](https://github.com/phobetron/oscillate-wildly/blob/master/src/webgl/renderer.ts), [paint renderer](https://github.com/phobetron/oscillate-wildly/blob/master/src/webgl/paint-renderer.ts), [brush geometry](https://github.com/phobetron/oscillate-wildly/blob/master/src/webgl/ribbon.ts), and [lighting resolver](https://github.com/phobetron/oscillate-wildly/blob/master/src/webgl/lighting.ts).
+This document serves contributors investigating rendering behavior and performance. The consumer contract is in [WebGL reference](./webgl.md); these storage layouts are implementation details rather than public APIs. The source of truth is [the shared controller](https://github.com/phobetron/oscillate-wildly/blob/main/src/webgl/controller.ts), [shared renderer](https://github.com/phobetron/oscillate-wildly/blob/main/src/webgl/renderer.ts), [paint renderer](https://github.com/phobetron/oscillate-wildly/blob/main/src/webgl/paint-renderer.ts), [brush geometry](https://github.com/phobetron/oscillate-wildly/blob/main/src/webgl/ribbon.ts), and [lighting resolver](https://github.com/phobetron/oscillate-wildly/blob/main/src/webgl/lighting.ts).
 
 ## Scene and resource ownership
 

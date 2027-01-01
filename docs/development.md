@@ -20,7 +20,7 @@ pnpm dev
 Open the local URL printed by Rsbuild. The playground switches among all seven
 motions and four renderers. See [playground controls](./playground.md) for the
 meaning of its settings. The
-[example source](https://github.com/phobetron/oscillate-wildly/tree/master/examples)
+[example source](https://github.com/phobetron/oscillate-wildly/tree/main/examples)
 shows mounting, replacing and disposing controllers; it is not a hosted demo.
 
 The standalone playground uses native controls and local styles.
@@ -47,7 +47,7 @@ pnpm test:browser
 The Chromium installation is a one-time setup. Alternatively, set `CHROME_PATH`
 to an installed Chrome/Chromium executable. Browser tests build the library and
 example before running. The
-[test guide](https://github.com/phobetron/oscillate-wildly/blob/master/tests/README.md)
+[test guide](https://github.com/phobetron/oscillate-wildly/blob/main/tests/README.md)
 explains suite responsibilities, focused commands and failure artifacts.
 
 `pnpm build` writes ESM modules and TypeScript declarations to `dist/`.
