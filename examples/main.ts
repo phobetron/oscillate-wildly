@@ -28,6 +28,7 @@ import type { Controller } from '../src/runtime';
 import { animateWebGL, type WebGLController, type WebGLFrame, type WebGLMarkerOptions } from '../src/webgl';
 import { orbitCamera } from './orbitCamera';
 
+import { bindThemeToggle } from './ui/theme';
 import './styles.css';
 
 type MotionName = 'ellipse' | 'rose' | 'lissajous' | 'helix' | 'vander-pol' | 'duffing' | 'lorenz';
@@ -93,6 +94,8 @@ const required = <ElementType extends Element>(selector: string): ElementType =>
   if (!element) throw new Error(`Missing ${selector}`);
   return element;
 };
+
+bindThemeToggle(required<HTMLButtonElement>('.theme-toggle'));
 
 const motionSelect = required<HTMLSelectElement>('#motion');
 const rendererNames: readonly RendererName[] = ['webgl', 'canvas', 'dom', 'svg'];

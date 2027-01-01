@@ -1,0 +1,42 @@
+/* Standalone subset of the site's Vega/Neutral theme and site settings. */
+:root {
+  color-scheme: light;
+  --background: oklch(1 0 0);
+  --foreground: #282828;
+  --card: oklch(1 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: #525252;
+  --accent: #ededed;
+  --accent-foreground: var(--foreground);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --ring: #c53246;
+  --brand: #c53246;
+
+  --font-serif: Charter, "Bitstream Charter", "Sitka Text", Cambria, serif;
+  --font-sans: Seravek, "Gill Sans Nova", Ubuntu, Calibri, "DejaVu Sans", source-sans-pro, sans-serif;
+  --text-sm: 0.875rem;
+  --radius: 0.625rem;
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-xl: calc(var(--radius) * 1.4);
+}
+
+.dark {
+  color-scheme: dark;
+  --background: oklch(0.145 0 0);
+  --foreground: #e6e6e6;
+  --card: oklch(0.205 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: #a9a9a9;
+  --accent: #242424;
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --destructive: oklch(0.704 0.191 22.216);
+  --ring: #ec5865;
+  --brand: #ec5865;
+}
