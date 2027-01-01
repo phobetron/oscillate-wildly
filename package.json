@@ -98,12 +98,14 @@
   },
   "scripts": {
     "build": "rslib build",
+    "build:demo": "rsbuild build",
     "prepack": "pnpm build",
     "dev": "rsbuild dev",
+    "preview": "rsbuild preview",
     "test": "rstest",
-    "test:browser": "pnpm build && rsbuild build && playwright test",
+    "test:browser": "pnpm build && pnpm build:demo && playwright test",
     "test:list": "rstest list && playwright test --list",
-    "preview:capture": "pnpm build && rsbuild build && tsx scripts/preview.ts",
+    "preview:capture": "pnpm build && pnpm build:demo && tsx scripts/preview.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

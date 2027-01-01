@@ -4,6 +4,8 @@ Animate an existing DOM element, SVG marker, Canvas 2D surface, or WebGL canvas
 with periodic curves and numerical attractors. Motion sources describe the
 movement; adapters draw it into elements your application owns.
 
+[Open the interactive playground](https://phobetron.github.io/oscillate-wildly/)
+
 ## Install
 
 ```sh
@@ -153,6 +155,6 @@ framing, rendering callbacks, helper cleanup, server rendering and mounting.
 - [Contributing and tests](./docs/development.md)
 
 The [playground source](https://github.com/phobetron/oscillate-wildly/tree/main/examples)
-is an integration example; it requires a local build to run. For problems or
+is an integration example. For problems or
 feature requests, use the [issue tracker](https://github.com/phobetron/oscillate-wildly/issues).
 The library is [MIT licensed](./LICENSE).

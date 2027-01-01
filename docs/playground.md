@@ -1,6 +1,6 @@
 # Playground controls
 
-[Run the playground locally](./development.md#run-the-playground) · [README](../README.md)
+[Open the playground](https://phobetron.github.io/oscillate-wildly/) · [Run the playground locally](./development.md#run-the-playground) · [README](../README.md)
 
 The playground demonstrates library integration and lets you compare renderers.
 Its controls and camera interaction belong to the example application; importing

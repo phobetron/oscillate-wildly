@@ -6,6 +6,7 @@ const mimeTypes: Record<string, string> = {
   '.html': 'text/html',
   '.js': 'text/javascript',
   '.css': 'text/css',
+  '.svg': 'image/svg+xml',
 };
 
 /** Serve the built example and library for browser tests and preview capture. */
@@ -23,9 +24,11 @@ export async function startBrowserServer(port = 0) {
         return;
       }
       const library = pathname.startsWith('/lib/');
-      const root = resolve(library ? 'dist' : 'demo-dist');
-      const relative = library ? pathname.slice('/lib/'.length) : pathname === '/' ? 'index.html' : pathname.slice(1);
-      const file = resolve(root, relative);
+      const root = resolve(library ? 'dist' : 'build');
+      const demoMount = '/oscillate-wildly/';
+      const mount = library ? '/lib/' : pathname.startsWith(demoMount) ? demoMount : '/';
+      const relative = pathname.slice(mount.length);
+      const file = resolve(root, library ? relative : relative || 'index.html');
       if (!file.startsWith(`${root}${sep}`)) {
         response.writeHead(403).end();
         return;

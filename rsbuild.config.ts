@@ -2,8 +2,9 @@ import { defineConfig } from '@rsbuild/core';
 
 export default defineConfig({
   output: {
+    assetPrefix: './',
     distPath: {
-      root: 'demo-dist',
+      root: 'build',
     },
   },
   source: {
@@ -12,6 +13,7 @@ export default defineConfig({
     }
   },
   html: {
+    favicon: './examples/favicon.svg',
     template: './examples/index.html'
   }
 });

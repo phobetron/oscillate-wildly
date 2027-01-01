@@ -21,7 +21,8 @@ Open the local URL printed by Rsbuild. The playground switches among all seven
 motions and four renderers. See [playground controls](./playground.md) for the
 meaning of its settings. The
 [example source](https://github.com/phobetron/oscillate-wildly/tree/main/examples)
-shows mounting, replacing and disposing controllers; it is not a hosted demo.
+shows mounting, replacing and disposing controllers. You can also
+[open the hosted playground](https://phobetron.github.io/oscillate-wildly/).
 
 The standalone playground uses native controls and local styles.
 `examples/ui/` contains the same portable modules as the Light Sprite demo.
@@ -53,6 +54,13 @@ explains suite responsibilities, focused commands and failure artifacts.
 `pnpm build` writes ESM modules and TypeScript declarations to `dist/`.
 `pnpm pack` creates a local package archive and runs the build through `prepack`;
 it does not publish the package. The archive includes the consumer documentation.
+
+## GitHub Pages
+
+Run `pnpm build:demo` to generate the playground in `build/` and `pnpm preview`
+to serve it locally. GitHub Actions deploys only `build/` from `main` on push
+or manual dispatch. Relative assets work under `/oscillate-wildly/`.
+Keep Playwright output in `test-results/` and temporary files in `tmp/`.
 
 ## Capture previews
 

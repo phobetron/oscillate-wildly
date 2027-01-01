@@ -3,8 +3,8 @@
 node_modules/
 .pnpm-store/
 dist/
-demo-dist/
 build/
+tmp/
 .rsbuild/
 .rslib/
 coverage/
