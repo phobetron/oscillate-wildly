@@ -1,15 +1,16 @@
 # Runnable quickstart
 
-[Back to the README](../README.md)
+[Library overview](../README.md)
 
-This small project installs the package from npm and animates a styled DOM
-marker. It uses [Rsbuild](https://rsbuild.dev/guide/start/quick-start), which
-supports TypeScript directly. The library does not require Rsbuild; use your
-existing browser bundler if you already have an application.
+Animate a purple dot with TypeScript and [Rsbuild](https://rsbuild.rs/guide/start/quick-start).
+The dot orbits every six seconds until you click **Remove animation**.
+
+Already have a project that handles npm imports? Start with the
+[HTML marker example](../README.md#animate-a-dom-marker-with-an-adapter).
 
 ## Create the project
 
-With Node.js 20.19 or later and pnpm installed:
+With Node.js 20.19 or later and pnpm installed, run these commands.
 
 ```sh
 mkdir motion-demo
@@ -20,8 +21,8 @@ pnpm add -D @rsbuild/core typescript
 mkdir src
 ```
 
-In the generated `package.json`, set `type` and `scripts` as follows, keeping the
-dependencies that pnpm added:
+In `motion-demo/package.json`, set `type` and `scripts` to the values below.
+Keep the dependencies that pnpm added.
 
 ```json
 {
@@ -34,10 +35,13 @@ dependencies that pnpm added:
 }
 ```
 
-Create the following files. Rsbuild injects the compiled entry into the HTML
-template; do not add a second script tag.
+## Add the files
+
+Start in `motion-demo`.
 
 ### `rsbuild.config.ts`
+
+Rsbuild loads these files and adds the script tag automatically.
 
 ```ts
 import { defineConfig } from '@rsbuild/core';
@@ -49,6 +53,8 @@ export default defineConfig({
 ```
 
 ### `tsconfig.json`
+
+These settings let TypeScript check your code against browser APIs.
 
 ```json
 {
@@ -67,6 +73,9 @@ export default defineConfig({
 ```
 
 ### `index.html`
+
+The `dot` moves inside `orbit`. The animation is decorative, so `aria-hidden`
+lets screen readers skip it.
 
 ```html
 <!doctype html>
@@ -87,6 +96,8 @@ export default defineConfig({
 ```
 
 ### `src/style.css`
+
+Position the dot at the top left. The library moves it using a CSS transform.
 
 ```css
 #orbit {
@@ -109,6 +120,9 @@ export default defineConfig({
 
 ### `src/index.ts`
 
+`createEllipseMotion` defines the path. `animateDom` moves the dot. Its
+controller lets you stop playback and release the element with `dispose()`.
+
 ```ts
 import './style.css';
 import { createEllipseMotion } from 'oscillate-wildly';
@@ -120,8 +134,7 @@ const removeButton = document.querySelector<HTMLButtonElement>('#remove-orbit')!
 
 const controller = animateDom(
   { viewport, marker },
-  createEllipseMotion({ periodSeconds: 6 }),
-  { framing: { fit: 'contain' } },
+  createEllipseMotion({ periodSeconds: 6, inclination: Math.PI / 3 }),
 );
 
 removeButton.addEventListener('click', () => {
@@ -138,21 +151,21 @@ pnpm typecheck
 pnpm dev
 ```
 
-Open the local URL printed by Rsbuild. The dot should move around its viewport
-once every six seconds. With reduced motion enabled, it intentionally stays
-still. Clicking **Remove animation** disposes the controller before removing
-the viewport and disables the button.
+Open the local URL printed by Rsbuild. The dot grows as it comes closer and
+shrinks as it moves away. The path leaves space around the edge of the viewport.
 
-Use `pnpm build` to produce the application in `dist/`. For deployment, serve
-that output through your normal static hosting setup.
+- **Change the tilt.** `Math.PI / 3` means 60° in radians. Set `inclination`
+  to `0` for a circle with a constant dot size.
+- **Change the speed.** Set `periodSeconds` to `3` to double the speed.
+- **Stop the demo.** Click **Remove animation**. The box disappears and the
+  button becomes disabled.
 
-If nothing appears, check that the IDs in the HTML match the selectors, the
-viewport has nonzero dimensions, the marker has a size and background, and the
-client entry was loaded through the build tool. `document.querySelector(...)!`
-assumes that this specific markup is present; the TypeScript non-null assertion
-does not create an element or perform a runtime check.
+If the dot stays still, check your device's reduced motion setting. If the
+dot is missing, check that the CSS loads and the HTML IDs match the selectors.
+The `!` tells TypeScript to assume the element exists without checking.
 
-In a UI framework, mount the controller after the component's DOM exists and
-call `dispose()` in its cleanup hook. See [integration](./integration.md) for
-ownership, server rendering and Canvas/SVG examples, and the
-[motion reference](./motions.md) to change the curve.
+Run `pnpm build` to create the files for static hosting in `dist/`.
+
+In a framework, start playback when the elements appear and call `dispose()`
+when the component leaves the page. See [integration examples](./integration.md)
+or [choose another motion](./motions.md).

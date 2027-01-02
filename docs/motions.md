@@ -1,189 +1,251 @@
 # Motion reference
 
-Use this reference to select and configure a motion source, read its model state, or implement a custom source. For mounting and controller lifecycle, see the [integration guide](./integration.md); for 3D display mappings, see the [WebGL guide](./webgl.md). The [README](../README.md) provides a starting example.
+See the [library overview](../README.md) for a first example and the [integration guide](./integration.md) to start playback.
 
 ## Imports and factories
 
-All seven factories and their parameter/state types are exported from `oscillate-wildly`. Individual entry points export the corresponding factory and types:
+Each **factory** below creates a motion. Import it from `oscillate-wildly` or
+the individual path. An **analytic** motion calculates a point for any time.
+A **stateful** motion simulates movement one step at a time.
 
 | Factory | Individual import path | Source kind |
 | --- | --- | --- |
-| `createEllipseMotion` | `oscillate-wildly/motions/ellipse` | Analytic |
-| `createRoseMotion` | `oscillate-wildly/motions/rose` | Analytic |
-| `createLissajousMotion` | `oscillate-wildly/motions/lissajous` | Analytic |
-| `createHelixMotion` | `oscillate-wildly/motions/helix` | Analytic |
-| `createVanderPolMotion` | `oscillate-wildly/motions/vander-pol` | Stateful |
-| `createDuffingMotion` | `oscillate-wildly/motions/duffing` | Stateful |
-| `createLorenzMotion` | `oscillate-wildly/motions/lorenz` | Stateful |
+| [`createEllipseMotion`](#ellipse) | `oscillate-wildly/motions/ellipse` | Analytic |
+| [`createRoseMotion`](#rose) | `oscillate-wildly/motions/rose` | Analytic |
+| [`createLissajousMotion`](#lissajous) | `oscillate-wildly/motions/lissajous` | Analytic |
+| [`createHelixMotion`](#helix) | `oscillate-wildly/motions/helix` | Analytic |
+| [`createVanderPolMotion`](#van-der-pol) | `oscillate-wildly/motions/vander-pol` | Stateful |
+| [`createDuffingMotion`](#duffing) | `oscillate-wildly/motions/duffing` | Stateful |
+| [`createLorenzMotion`](#lorenz) | `oscillate-wildly/motions/lorenz` | Stateful |
 
-The Van der Pol import path is `vander-pol`; its types are `VanderPolParams` and `VanderPolState`. Other factories use the corresponding names, such as `EllipseParams` and `EllipseState`. Shared types such as `MotionSource`, `AnalyticMotionSource`, `StatefulMotionSource`, `MotionSample`, `Pose`, and `Bounds` are exported from the root and `oscillate-wildly/core`.
+**Reading the tables.** You can omit any option to use its default.
+Numeric options must be finite (no `NaN` or infinity). Zero and negative
+values are allowed unless restricted below. Invalid options throw `RangeError`.
+Model units describe the path before the renderer converts it to pixels.
 
-Every factory accepts an optional parameter object; omitted fields use the defaults below. Invalid built-in parameters throw `RangeError`. Values described as finite may be negative or zero unless a stricter range is specified. Model coordinates and equation coefficients use the model's own units; the library does not assign physical units such as meters. World coordinates become CSS-pixel coordinates through framing.
+**TypeScript.** Each motion has option and sample types, such as
+`EllipseOptions` and `EllipseSample`. Import shared types from the package
+root or `oscillate-wildly/core`. Callbacks infer the sample type. To name it,
+use `SampleOf<typeof motion>`. When choosing between Helix and Lorenz, check
+`"phase" in sample` before reading the helix phase.
 
 ## Source lifecycle and time
 
-An analytic source has `kind: "analytic"`, `bounds`, `periodSeconds`, `sample(elapsedSeconds)`, and `reset()`. Sampling computes a result at the supplied time without advancing mutable simulation state. Built-in sources accept any finite elapsed time, including negative times, and wrap it into `[0, periodSeconds)`. Their `state.elapsedSeconds` is that wrapped time in seconds. Their `reset()` is a no-op: sample at zero to obtain the initial pose.
+| Task | Analytic curve (`kind: "analytic"`) | Simulation (`kind: "stateful"`) |
+| --- | --- | --- |
+| Read a point | `sample(seconds)` uses total elapsed time. The same time always gives the same point. | `snapshot()` reads the current state without advancing it. |
+| Move along the path | Pass any finite time, including negative values. Or use `at(phase)` to pick a point from `0` to `1` independent of playback. | `step(seconds)` advances by the time **since the last step**. Use a finite, nonnegative interval. Zero has no effect. |
+| Get the starting point | `sample(0)` uses the configured starting phase. | `reset()` restores the starting coordinates and model time. |
 
-A stateful source has `kind: "stateful"`, `bounds`, `step(realSeconds)`, `snapshot()`, and `reset()`. `step` advances the simulation by a finite, nonnegative real-time interval in seconds; zero does nothing. `snapshot()` reads the current state and pose without advancing it. `reset()` restores the configured initial coordinates and initial model time. Van der Pol and Duffing start at model time `0`; Lorenz starts at `0.4`. Model `timeSeconds` advances by `realSeconds * timeScale`, so it differs from controller elapsed time.
+Both kinds expose `bounds`. Analytic curves also expose `periodSeconds`.
 
-Controllers sample analytic sources using their own elapsed clock and advance stateful sources in fixed `1 / 120` real-second steps. They cap each frame's elapsed contribution at `0.05` seconds. Stateful poses are interpolated between simulation steps; `frame.state` is the latest snapshot, not an interpolated state. Use `frame.pose` or `frame.position` for the controller's interpolated motion, and use `frame.state` when deliberately selecting model coordinates. See [integration](./integration.md) for pause and reset behavior.
+For a custom analytic curve, return the same fields from `sample()` and `at()`
+if you share a mapping between the marker and a static path. Playback uses
+`sample()` and the path uses `at()`.
 
-Create a separate stateful source for each concurrently mounted controller. Mounting the same stateful instance twice throws an error; disposal releases its ownership but does not reset the source. Mounting an already advanced stateful source starts from its current snapshot. Built-in analytic sources can be shared because they have no evolving state. Call `controller.reset()` to restart an attached animation and its clock; calling a source's `reset()` directly does not reset its controller clock or retained drawing.
+A controller manages time for you. Each browser frame adds at most 50 ms.
+The controller samples curves at the elapsed time and advances simulations
+in steps of 1/120 second. Model time (`timeSeconds`) advances by the step
+duration times `timeScale`. A flat view smooths movement between steps.
+
+You can share a curve across controllers. Sharing an active simulation
+throws an error. After disposal, a new controller can continue from its
+current state. Use `controller.reset()` to restart both motion and playback time.
+Calling `reset()` on the simulation alone leaves the playback clock running.
+
+### Shared analytic options
+
+Ellipse, Rose, Lissajous, and Helix accept `AnalyticMotionOptions`.
+
+| Option | Default | Units and constraints |
+| --- | --- | --- |
+| `periodSeconds` | Varies by motion | Seconds to travel the full path. Must be positive. |
+| `phase` | `0` for forward, `1` for reverse | Where to start along the path, from `0` to `1` inclusive. |
+| `direction` | `"forward"` | `"forward"` moves toward phase `1`. `"reverse"` moves toward phase `0`. Playback loops at the end of the path. |
+
+### Shared inclination
+
+Ellipse, Rose, and Van der Pol accept `InclinationOptions`. Set `inclination` in radians to tilt the path around X (default `0`). For example, `Math.PI / 3` means 60°. An angle `i` maps `(x, y)` to `(x, y * cos(i), y * sin(i))`. Positive angles rotate +Y toward +Z.
+
+At exact edge-on angles such as `Math.PI / 2` (90°), Y is zero. The flat view keeps the same framing bounds at every angle.
 
 ### Shared numerical parameters
 
-Van der Pol, Duffing, and Lorenz accept these additional fields:
+Van der Pol, Duffing, and Lorenz accept these additional options.
 
-| Parameter | Default | Units and constraints |
+| Option | Default | Units and constraints |
 | --- | --- | --- |
-| `timeScale` | `2.4` for Van der Pol and Duffing; `0.24` for Lorenz | Model-time units per real second; finite and greater than zero. |
-| `runawayLimit` | `1_000_000` | Maximum absolute value of each model-state coordinate; finite and greater than zero. |
+| `timeScale` | `2.4` for Van der Pol and Duffing, `0.24` for Lorenz | How much model time passes per real second. Must be positive. |
+| `runawayLimit` | `1_000_000` | Maximum absolute value of each coordinate computed by a simulation step. Must be positive. |
 
-Each direct `step()` performs one explicit midpoint integration step. Large direct steps can change numerical accuracy; the adapters provide fixed steps automatically. If a newly computed coordinate is nonfinite or its absolute value exceeds `runawayLimit`, or the next model time is nonfinite, the source resets to its initial coordinates and initial time instead of throwing. The check applies to the computed next state, not to initial coordinates at construction. Finite coefficient values are accepted even when they produce unstable or unbounded trajectories; the limit is a recovery guard, not a guarantee of stability or containment.
+Each nonzero `step()` uses the midpoint method to estimate the next position. Large steps can reduce accuracy.
 
-## State, pose, and bounds
+The source resets if a step computes a coordinate beyond ±`runawayLimit`, or if a coordinate or model time becomes nonfinite. Initial coordinates may exceed the limit. Finite coefficients can still produce unstable or unbounded paths.
 
-Every sample is `{ state, pose, pathSegment? }`. `state` preserves model values for custom rendering. `pose` selects coordinates and presentation channels for the default planar view:
+## Samples and bounds
 
-| Pose field | Meaning |
-| --- | --- |
-| `x`, `y` | World-space position used by planar framing; positive projected Y goes down the screen. |
-| `z` | Optional world-space Z position for spatial projection. |
-| `depth` | Nonnegative marker-size multiplier; omission gives base size `1`. Shared `markerScale` options adjust this cue. |
-| `opacity` | Optional opacity cue; omission gives full opacity in the default Canvas marker and preserves the original DOM/SVG opacity. WebGL uses opaque drawing. |
+`MotionSample` has model coordinates `x` and `y` (`Point2D`) and an optional `pathSegment` to mark jumps. Spatial samples also have `z` (`Point3D`). Coordinates include any tilt. `AnalyticSample` adds `phase`. Individual motions add values such as angles or `timeSeconds`.
 
-None of the built-in poses sets `pose.z`. A model's `state.z` may instead supply a hidden-coordinate size cue or axial coordinate. A WebGL `position` callback can select preserved XYZ values or define a phase-space mapping; see [WebGL](./webgl.md). Marker-size `pose.depth` is independent of geometric Z and camera clipping depth.
+Read `frame.sample` for the model point, `frame.pose` for its display position and scale, or `frame.screen` for pixels. Use `mapSample` to set the pose and `markerScale` to adjust size variation. See [mapping samples](./integration.md#map-sample-coordinates).
 
-`bounds` is a rectangle in the planar **pose** coordinate system. Ellipse bounds follow its radii; helix bounds follow its turns and flow axis. Rose and Lissajous have fixed bounds. Numerical bounds are fixed envelopes calibrated for the default seeded trajectories, and do not change with coefficients, initial conditions, or simulation state. These rectangles neither constrain motion nor auto-fit an evolving trajectory. When custom parameters change the visible extent, supply `framing.bounds` in pose coordinates. For a 3D mapping, choose camera bounds and clipping distances for those mapped coordinates.
+By default, a WebGL camera uses model X, Y, and Z for built-in 3D motions. It derives `pose.scale` from the point's position along the view direction. Camera clipping distances control visibility independently. See the [WebGL guide](./webgl.md).
+
+`bounds` is the fixed framing rectangle for the flat view. Motion can extend past it. Set `framing.bounds` in display coordinates to fit a changed path. In 3D, use the camera bounds and clipping distances.
 
 ## Ellipse
 
-`createEllipseMotion(params?: EllipseParams)` returns `AnalyticMotionSource<EllipseState>`.
+`createEllipseMotion(options?: EllipseOptions)` makes an oval orbit and returns `AnalyticMotion<EllipseSample>`. Equal radii give a circle before tilting.
 
-| Parameter | Default | Units and constraints |
+| Option | Default | Units and constraints |
 | --- | --- | --- |
-| `periodSeconds` | `15` | Seconds per complete orbit; finite and greater than zero. |
-| `radiusX` | `1` | Horizontal world-coordinate radius; finite and greater than zero. |
-| `radiusY` | `1` | Vertical world-coordinate radius; finite and greater than zero. |
+| `periodSeconds` | `15` | Seconds per orbit. |
+| `radiusX` | `1` | Horizontal radius in model units. Must be positive. |
+| `radiusY` | `1` | Vertical radius in model units before tilting. Must be positive. |
+| `inclination` | `0` | Tilt angle in radians about X. See [shared inclination](#shared-inclination). |
 
-State fields are `elapsedSeconds`, `angleRadians`, `x`, `y`, and `z`. The angle runs from `0` up to `2π` during one period; X/Y are the ellipse coordinates. `z` is a size cue in `[0, 1]`, not a supplied spatial pose coordinate. The pose uses state X/Y and `depth = z + 0.5`, giving a multiplier in `[0.5, 1.5]`. The initial position is `(0, radiusY)`. Bounds are `[-radiusX, radiusX] × [-radiusY, radiusY]`.
+`EllipseSample` provides `phase`, `angleRadians`, `x`, `y`, and `z`. For angle `a = 2π * phase` and inclination `i`, the point is `(-radiusX * sin(a), radiusY * cos(a) * cos(i), radiusY * cos(a) * sin(i))`.
+
+```ts
+import { createEllipseMotion } from "oscillate-wildly";
+
+const orbit = createEllipseMotion({ radiusX: 2, radiusY: 2, inclination: Math.PI / 3 });
+const near = orbit.at(0);   // Approximately (0, 1, 1.732)
+const far = orbit.at(0.5);  // Approximately (0, -1, -1.732)
+```
+
+The flat view draws X and Y and multiplies marker size by `1 + 0.5 * (z / radiusY)`. At zero inclination, the multiplier stays at `1`. At ±90° the orbit appears edge-on and the multiplier ranges from `0.5` to `1.5`. A WebGL camera can view the orbit from any direction. See [spatial drawing and projection](./webgl.md#spatial-drawing-and-projection).
+
+Planar bounds are centered at the origin with half-width `radiusX` and half-height `radiusY`. Choose `contain` to fit while preserving proportions. `stretch` scales the axes independently and can distort the shape.
 
 ## Rose
 
-`createRoseMotion(params?: RoseParams)` returns `AnalyticMotionSource<RoseState>`.
+`createRoseMotion(options?: RoseOptions)` traces a fixed petal pattern and returns `AnalyticMotion<RoseSample>`.
 
-| Parameter | Default | Units and constraints |
+| Option | Default | Units and constraints |
 | --- | --- | --- |
-| `periodSeconds` | `15 * Math.PI` (about `47.12`) | Seconds per complete closed path; finite and greater than zero. |
+| `periodSeconds` | `15 * Math.PI` (about `47.12`) | Seconds per full pattern. |
+| `inclination` | `0` | Tilt angle in radians about X. |
 
-State fields are `elapsedSeconds`, `phase`, `radialAngleRadians`, `petalAngleRadians`, `x`, and `y`. `phase` is the fraction of the period in `[0, 1)`; radial angle is `4π * phase` and petal angle is `10π * phase`. The pose uses state X/Y with no size or opacity cue. Bounds are `[-1, 1] × [-1, 1]`. Petal shape is fixed; period changes playback duration.
+Sample fields are `phase`, `radialAngleRadians`, `petalAngleRadians`, and the tilted coordinates `x`, `y`, and `z`. The radial angle is `4π * phase` and the petal angle is `10π * phase`. The flat view draws X and Y and multiplies marker size by `1 + 0.5 * z`. Planar bounds are `[-1, 1] × [-1, 1]` at every inclination.
+
+`createRoseMotion({ inclination: Math.PI / 3 })` tilts the rose by 60°, so it appears half as tall in the flat view.
 
 ## Lissajous
 
-`createLissajousMotion(params?: LissajousParams)` returns `AnalyticMotionSource<LissajousState>`.
+`createLissajousMotion(options?: LissajousOptions)` combines repeated back-and-forth motion along each axis into a closed curve. It returns `AnalyticMotion<LissajousSample>`.
 
-| Parameter | Default | Units and constraints |
+| Option | Default | Units and constraints |
 | --- | --- | --- |
-| `periodSeconds` | `60` | Seconds for the configured closed path; finite and greater than zero. |
-| `cyclesX` | `5` | Complete horizontal cycles per period; positive safe integer. |
-| `cyclesY` | `4` | Complete vertical cycles per period; positive safe integer. |
-| `cyclesZ` | `3` | Complete Z cycles per period; positive safe integer. |
+| `periodSeconds` | `60` | Seconds per closed path. |
+| `cyclesX` | `5` | Complete horizontal cycles per period. Positive safe integer. |
+| `cyclesY` | `4` | Complete vertical cycles per period. Positive safe integer. |
+| `cyclesZ` | `3` | Complete Z-axis cycles per period. Positive safe integer. |
 
-State fields are `elapsedSeconds`, `xAngleRadians`, `yAngleRadians`, `zAngleRadians`, `x`, `y`, and `z`. Each angle completes its configured number of `2π` cycles during a period. All coordinates lie in `[-1, 1]`; `z = sin(zAngleRadians)`. The pose uses state X/Y and `depth = 0.625 + 0.375 * z`, giving a multiplier in `[0.25, 1]`. Changing `cyclesZ` changes model Z and marker size independently of the XY path. Bounds are `[-1, 1] × [-1, 1]`.
+Sample fields are `phase`, `xAngleRadians`, `yAngleRadians`, `zAngleRadians`, `x`, `y`, and `z`. Each angle completes its configured number of `2π` cycles per period. All coordinates lie in `[-1, 1]`, and `z = sin(zAngleRadians)`.
+
+The flat view draws X and Y in bounds of `[-1, 1] × [-1, 1]`. It multiplies marker size by `0.625 + 0.375 * z`, which ranges from `0.25` to `1`. Change `cyclesZ` to vary how often the marker changes size along the same XY path.
 
 ## Helix
 
-`createHelixMotion(params?: HelixParams)` returns `AnalyticMotionSource<HelixState>`.
+`createHelixMotion(options?: HelixOptions)` makes a coil and returns `AnalyticMotion<HelixSample>`.
 
-| Parameter | Default | Units and constraints |
+| Option | Default | Units and constraints |
 | --- | --- | --- |
-| `periodSeconds` | `12` | Seconds per traverse; finite and greater than zero. |
-| `turns` | `4` | Revolutions per traverse; finite and greater than zero, including fractions. |
-| `fadeFraction` | `0.05` | Fraction of the period used for each endpoint fade; finite and strictly between `0` and `0.5`. |
-| `rotationDirection` | `"counter-clockwise"` | `"counter-clockwise"` or `"clockwise"`, viewed from the positive helix axis toward the origin. |
-| `flowDirection` | `"top-to-bottom"` | `"top-to-bottom"`, `"bottom-to-top"`, `"left-to-right"`, or `"right-to-left"`. Describes travel in planar screen coordinates. |
+| `periodSeconds` | `12` | Seconds to go from one end to the other. |
+| `radius` | `1` | Radius of the coil in the XY plane. Must be positive. |
+| `length` | `2` | Length of the coil along +Z. Must be positive. |
+| `turns` | `4` | Number of turns in the coil. Accepts finite nonzero values, including fractions, as long as `2π * turns` is finite. Positive turns wind counterclockwise when looking from +Z toward the origin. |
 
-State fields are `elapsedSeconds`, `angleRadians`, `x`, `y`, and `z`. `angleRadians` makes `turns` revolutions per period, positive for counter-clockwise rotation and negative for clockwise. The axial length is `turns / 2` world units.
+Sample fields are `phase`, `angleRadians`, `x`, `y`, and `z`. X and Y trace a circle at angle `2π * turns * phase`, while `z = length * phase` moves along the coil's length. Change `direction` to play the same helix from its other end. Change the sign of `turns` to reverse the winding.
 
-For vertical flow, the model axis is Z, model X/Y form the radial circle, and the planar pose uses `(state.x, state.z)`. For horizontal flow, the axis is X, model Y/Z form the radial circle, and the planar pose uses `(state.x, -state.z)`. Rotation is viewed from +Z for vertical flow or +X for horizontal flow. Reversing flow reverses axial travel; reversing rotation changes model Y and the size cue while preserving the planar trace. A rotated 3D camera can change the apparent screen direction.
+From the side, the coil looks like a wave. The flat view draws `(x, z)` in bounds of `[-radius, radius] × [0, length]`. It multiplies marker size by `0.625 + 0.375 * sin(angleRadians)`, which ranges from `0.25` to `1`.
 
-The pose has `depth = 0.25 + 0.75 * (state.y + 1) / 2`, in `[0.25, 1]`, and opacity that fades from zero to one over the first `fadeFraction` of the period and back toward zero over the last fraction. Vertical bounds are `[-1, 1] × [0, turns / 2]`; horizontal bounds are `[0, turns / 2] × [-1, 1]`.
-
-Each wrap jumps from the end of the traverse to the beginning and changes `pathSegment`. Connected trails, analytic path helpers, and WebGL paint start a new segment instead of drawing an end-to-start connector. Old retained segments remain subject to the helper's history limit.
+`sample(seconds)` also returns a `pathSegment` that changes when playback jumps between endpoints. Connected trails and WebGL paint start a new segment at the jump. Static path helpers use `at(phase)` to draw the full open helix, including both endpoints.
 
 ## Van der Pol
 
-`createVanderPolMotion(params?: VanderPolParams)` returns `StatefulMotionSource<VanderPolState>`. It accepts the [shared numerical parameters](#shared-numerical-parameters) and:
+`createVanderPolMotion(options?: VanderPolOptions)` models back-and-forth motion. Depending on the position, the oscillator can gain or lose energy. It returns `StatefulMotion<VanderPolSample>` and also accepts the [shared numerical parameters](#shared-numerical-parameters).
 
-| Parameter | Default | Units and constraints |
+| Option | Default | Units and constraints |
 | --- | --- | --- |
-| `mu` | `1` | Model nonlinear damping coefficient; any finite number. |
-| `initialX` | `1` | Initial displacement in model units; any finite number. |
-| `initialY` | `1` | Initial velocity in displacement units per model-time unit; any finite number. |
+| `mu` | `1` | How strongly position affects energy gain or loss. |
+| `initialX` | `1` | Starting position. |
+| `initialY` | `1` | Initial velocity before tilt, in model units per unit of model time. |
+| `inclination` | `0` | Tilt angle in radians about X. |
 
-State fields are `timeSeconds`, `x` (displacement), and `y` (velocity). The pose uses `(x / 3, y / 3)` with no size or opacity cue. Fixed bounds are `[-0.75, 0.75] × [-1, 1]`. Initial model time and reset model time are `0`.
+Sample fields are `timeSeconds`, `x` (displacement), `velocity` (before tilting), and `y` and `z` (velocity split across the tilted axes). Model time starts and resets at `0`.
+
+The flat view draws `(x / 3, y / 3)`. The marker-size multiplier is `1 + 0.5 * clamp(z / 3, -1, 1)`, which limits it to `0.5` through `1.5`. The planar bounds have half-width `0.75` and half-height `1` at every inclination.
 
 ## Duffing
 
-`createDuffingMotion(params?: DuffingParams)` returns `StatefulMotionSource<DuffingState>`. It accepts the [shared numerical parameters](#shared-numerical-parameters) and:
+`createDuffingMotion(options?: DuffingOptions)` simulates an oscillator driven by a repeating force. It returns `StatefulMotion<DuffingSample>` and also accepts the [shared numerical parameters](#shared-numerical-parameters).
 
-| Parameter | Default | Units and constraints |
+| Option | Default | Units and constraints |
 | --- | --- | --- |
-| `damping` | `0.25` | Linear damping coefficient in the model equation; any finite number. |
-| `forcing` | `0.3` | Periodic-force amplitude in model units; any finite number. |
-| `angularFrequency` | `1` | Radians per model-time unit; any finite number, including zero or negative values. |
-| `initialX` | `0.2` | Initial displacement in model units; any finite number. |
-| `initialY` | `-0.3` | Initial velocity in displacement units per model-time unit; any finite number. |
+| `damping` | `0.25` | Positive values slow the motion. Negative values add energy. |
+| `forcing` | `0.3` | Strength of the repeating push. |
+| `angularFrequency` | `1` | How fast the forcing angle changes, in radians per model-time unit. Any finite number, including zero or negative values. |
+| `initialX` | `0.2` | Starting position. |
+| `initialY` | `-0.3` | Initial velocity, in model units per unit of model time. |
 
-State fields are `timeSeconds`, `forcingPhaseRadians`, `x` (displacement), and `y` (velocity). `forcingPhaseRadians = angularFrequency * timeSeconds` is an unwrapped forcing angle, not a physical Z coordinate. The pose uses `(x / 3, y / 3)` and `depth = 0.625 + 0.375 * sin(forcingPhaseRadians)`, in `[0.25, 1]`. A spatial display of displacement, velocity, and phase requires a consumer-defined phase-space mapping. Fixed bounds are `[-0.55, 0.55] × [-0.35, 0.35]`. Initial and reset model time are `0`, restoring forcing phase to `0`.
+Sample fields are `timeSeconds`, `forcingPhaseRadians`, `x` (displacement), and `y` (velocity). The forcing angle is `angularFrequency * timeSeconds` and can pass beyond a full turn. Model time and forcing angle both start and reset at `0`.
+
+The flat view draws `(x / 3, y / 3)` in fixed bounds of `[-0.55, 0.55] × [-0.35, 0.35]`. It multiplies marker size by `0.625 + 0.375 * sin(forcingPhaseRadians)`, which ranges from `0.25` to `1`. For a 3D view, see the [Duffing cylinder example](./webgl.md#spatial-drawing-and-projection).
 
 ## Lorenz
 
-`createLorenzMotion(params?: LorenzParams)` returns `StatefulMotionSource<LorenzState>`. It accepts the [shared numerical parameters](#shared-numerical-parameters) and:
+`createLorenzMotion(options?: LorenzOptions)` simulates the Lorenz system, which traces a butterfly-shaped path with the default settings. It returns `StatefulMotion<LorenzSample>` and also accepts the [shared numerical parameters](#shared-numerical-parameters).
 
-| Parameter | Default | Units and constraints |
+| Option | Default | Units and constraints |
 | --- | --- | --- |
-| `sigma` | `10` | Model equation coefficient; any finite number. |
-| `rho` | `28` | Model equation coefficient; any finite number. |
-| `beta` | `8 / 3` | Model equation coefficient; any finite number. |
-| `initialX` | `18.89688574723792` | Initial model X coordinate; any finite number. |
-| `initialY` | `2.799477162418296` | Initial model Y coordinate; any finite number. |
-| `initialZ` | `53.555488125917094` | Initial model Z coordinate; any finite number. |
+| `sigma` | `10` | Scales how the difference between Y and X changes X. |
+| `rho` | `28` | Controls the influence of X on Y alongside Z. |
+| `beta` | `8 / 3` | Coefficient of the damping term for Z. |
+| `initialX` | `18.89688574723792` | Starting model X coordinate. |
+| `initialY` | `2.799477162418296` | Starting model Y coordinate. |
+| `initialZ` | `53.555488125917094` | Starting model Z coordinate. |
 
-State fields are `timeSeconds`, `x`, `y`, and `z`. The planar pose uses `(2 * y / 55, 2 * z / 55 - 1)`. Its size multiplier is `0.625 + x / 80`, clamped to `[0.25, 1]`. Fixed planar bounds are `[-1, 1] × [-1, 1.1]`. Initial and reset model time are `0.4`; reset restores the configured coordinates exactly. Use state X/Y/Z when selecting the model's spatial coordinates.
+Sample fields are `timeSeconds`, `x`, `y`, and `z`. Model time starts and resets at `0.4`. Reset restores the configured coordinates exactly.
+
+The flat view uses Y for horizontal movement and Z for vertical movement. It draws `(2 * y / 55, 2 * z / 55 - 1)` in fixed bounds of `[-1, 1] × [-1, 1.1]`. Its marker-size multiplier is `0.625 + x / 80`, limited to `0.25` through `1`. A WebGL camera uses the model's X, Y, and Z by default.
 
 ## Custom motion sources
 
-Implement either source interface from `oscillate-wildly/core`. Provide bounds in your pose coordinate system, finite coordinates, and a `MotionSample<State>` with preserved state and renderer-facing pose. A custom analytic source should sample deterministically for a given elapsed time and advertise its complete path period. A custom stateful source should advance on `step(realSeconds)`, return a stable snapshot until the next step, and restore its intended seed in `reset()`.
+Implement `AnalyticMotion<S>` or `StatefulMotion<S>` from `oscillate-wildly/core`. Both are accepted by `MotionSource<S>`. Provide finite coordinates and bounds for the flat view. An analytic source should return the same sample for the same elapsed time and expose its path through `at(phase)`. A stateful source should advance on `step(realSeconds)`, keep its snapshot stable until the next step or reset, and restore its starting state in `reset()`.
 
-This complete analytic source moves around a unit circle; it can be passed to any `animate*` adapter:
+This analytic source moves around a unit circle and can be passed to any adapter.
 
 ```ts
-import type { AnalyticMotionSource } from "oscillate-wildly/core";
+import type { AnalyticMotion, AnalyticSample } from "oscillate-wildly/core";
 
-type CircleState = { elapsedSeconds: number; angleRadians: number };
+type CircleSample = AnalyticSample & { angleRadians: number };
 const periodSeconds = 10;
 
-const circle: AnalyticMotionSource<CircleState> = {
+function at(phase: number): CircleSample {
+  if (!Number.isFinite(phase) || phase < 0 || phase > 1) {
+    throw new RangeError("phase must be in [0, 1]");
+  }
+  const angleRadians = phase * 2 * Math.PI;
+  return { phase, angleRadians, x: Math.cos(angleRadians), y: Math.sin(angleRadians) };
+}
+
+const circle: AnalyticMotion<CircleSample> = {
   kind: "analytic",
   bounds: { minX: -1, maxX: 1, minY: -1, maxY: 1 },
   periodSeconds,
-  sample(elapsedSeconds) {
-    if (!Number.isFinite(elapsedSeconds)) {
-      throw new RangeError("elapsedSeconds must be finite");
+  at,
+  sample(seconds) {
+    if (!Number.isFinite(seconds)) {
+      throw new RangeError("seconds must be finite");
     }
-    const wrapped = ((elapsedSeconds % periodSeconds) + periodSeconds) % periodSeconds;
-    const angleRadians = (wrapped / periodSeconds) * 2 * Math.PI;
-    return {
-      state: { elapsedSeconds: wrapped, angleRadians },
-      pose: { x: Math.cos(angleRadians), y: Math.sin(angleRadians) },
-    };
+    const wrapped = ((seconds % periodSeconds) + periodSeconds) % periodSeconds;
+    return at(wrapped / periodSeconds);
   },
-  reset() {},
 };
 
-const initialSample = circle.sample(0);
-console.log(initialSample.pose); // { x: 1, y: 0 }
+const { x, y } = circle.sample(0);
+console.log(x, y); // 1, 0
 ```
 
-For discontinuous movement, include a numeric `pathSegment` on each sample and change it at a jump. Keep it stable along a continuous path. Controllers forward it to frames and avoid stateful pose interpolation across changed identifiers; connected drawing helpers also separate those segments. A closed continuous curve such as the circle above needs no segment change at its period boundary.
+If the motion jumps between points, include a numeric `pathSegment` on each sample. Keep it the same along each continuous part of the path and change it at each jump. Adapters skip smoothing across the jump, and connected drawing helpers begin a new segment. A closed curve such as the circle above can keep the same segment when it loops.
