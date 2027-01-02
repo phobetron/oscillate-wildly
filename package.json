@@ -16,7 +16,8 @@
   "sideEffects": false,
   "files": [
     "dist",
-    "docs"
+    "docs",
+    "!**/AGENTS.md"
   ],
   "engines": {
     "node": ">=20.19.0"

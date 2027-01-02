@@ -105,7 +105,7 @@ function renderIndex(tokens: Token[], renderer: GuideRenderer) {
 export async function generateDocs() {
   await highlighterReady;
   const files = ['README.md', 'tests/README.md', ...readdirSync('docs')
-    .filter(name => name.endsWith('.md')).map(name => 'docs/' + name)];
+    .filter(name => name.endsWith('.md') && name !== 'AGENTS.md').map(name => 'docs/' + name)];
   const pages = new Map<string, { renderer: GuideRenderer; html: string }>();
   for (const file of files) {
     const renderer = new GuideRenderer(file);

@@ -1,3 +1,11 @@
+# Documentation
+
+Read only the guides relevant to the task. Follow all that apply when a change crosses areas.
+
+- [Information architecture and authoring](docs/AGENTS.md) for guides, the documentation index and both READMEs.
+- [Documentation UX](site/AGENTS.md) for the design system, navigation, responsive layout and shared playground header.
+- [Building and publishing documentation](.github/workflows/AGENTS.md) for the generator, Rsbuild configuration and GitHub Pages workflow.
+
 # Package releases
 
 Never publish from a dirty working tree or an unpushed commit. Complete these steps in order, even when the registry would accept the package earlier.
