@@ -5,46 +5,37 @@ import type { Point3D } from '../core/orthographic';
 export interface PaintFootprints {
   readonly vertices: Float32Array;
   /** Packed world-space XYZ normals, one per footprint vertex. */
-  readonly normals?: Float32Array;
+  readonly normals: Float32Array;
   readonly count: number;
   readonly revision: number;
-  readonly dirtySlot: number | undefined;
-  readonly dirtyPreviousSlot: number | undefined;
-  /** Oldest physical slot; omitted for the append-only archive. */
-  readonly start?: number;
-  /** Physical slots changed by the latest deposit. */
-  readonly dirtySlots?: readonly number[];
+  /** Oldest physical slot. */
+  readonly start: number;
+  /** Distinct physical slots changed by the latest deposit. */
+  readonly dirtySlots: readonly number[];
 }
 
 interface BrushFootprint {
-  readonly shape?: 'circle' | 'square';
+  readonly shape: 'circle' | 'square';
   readonly axisX: Point3D;
   readonly axisY: Point3D;
+  readonly preserveViewPlane?: boolean;
 }
 
-/** Shared production paint contract; ribbon-only fields remain on RibbonGeometry. */
 export interface PaintBrush {
   readonly full: boolean;
   readonly footprints: PaintFootprints;
-  add(pose: Pose, elapsedSeconds: number, width: number, side: Point3D, color?: Vector, footprint?: BrushFootprint): void;
+  add(pose: Pose, elapsedSeconds: number, width: number, side: Point3D, color: Vector, footprint: BrushFootprint): void;
   breakStroke(): void;
   clear(): void;
 }
 
-/** Packed world-space triangles, with six XYZ vertices per deposited segment. */
-export interface RibbonGeometry {
-  readonly vertices: Float32Array;
-  readonly colors: Float32Array;
-  readonly count: number;
-  readonly next: number;
-  readonly revision: number;
-  readonly dirtySlot: number | undefined;
-  readonly full: boolean;
-  readonly footprints: PaintFootprints;
-}
-
 type Vector = readonly [number, number, number];
 type Edges = readonly [Vector, Vector];
+interface FootprintCap {
+  axes: Edges;
+  circle: number;
+  preserveViewPlane?: boolean;
+}
 interface Endpoint {
   point: Vector;
   edges?: Edges;
@@ -72,7 +63,8 @@ const planeNormal = (x: Vector, y: Vector): Vector | undefined => {
   const b = unit(y);
   return a && b ? unit(cross(a, b)) : undefined;
 };
-const triangleNormal = (vertices: Float32Array, offset: number, stride = 3): Vector | undefined => {
+const triangleNormal = (vertices: Float32Array, offset: number): Vector | undefined => {
+  const stride = 9;
   const a: Vector = [vertices[offset + stride] - vertices[offset], vertices[offset + stride + 1] - vertices[offset + 1],
     vertices[offset + stride + 2] - vertices[offset + 2]];
   const b: Vector = [vertices[offset + stride * 2] - vertices[offset], vertices[offset + stride * 2 + 1] - vertices[offset + 1],
@@ -97,17 +89,41 @@ const alignAxes = (x: Vector, y: Vector, target?: Vector): Edges => {
   return [rotate(x), rotate(y)];
 };
 
+const captureCap = ({ axisX, axisY, shape, preserveViewPlane }: BrushFootprint): FootprintCap => ({
+  axes: [[axisX.x, axisX.y, axisX.z], [axisY.x, axisY.y, axisY.z]],
+  circle: shape === 'square' ? 0 : 1,
+  preserveViewPlane,
+});
+
 const writeFootprintCap = (footprintVertices: Float32Array, slot: number, point: Vector, color: Vector,
-  axes: Edges, circle: number): void => {
+  cap: FootprintCap, triangleOffset?: number): void => {
+  // In a flat view, hidden-axis motion must not narrow the visible footprint.
+  const axes = cap.preserveViewPlane || triangleOffset === undefined ? cap.axes
+    : alignAxes(cap.axes[0], cap.axes[1], triangleNormal(footprintVertices, triangleOffset));
   const corners = [[-1, -1], [1, -1], [-1, 1], [-1, 1], [1, -1], [1, 1]];
   corners.forEach(([x, y], index) => {
     footprintVertices.set([
       point[0] + x * axes[0][0] + y * axes[1][0],
       point[1] + x * axes[0][1] + y * axes[1][1],
       point[2] + x * axes[0][2] + y * axes[1][2],
-      ...color, x, y, circle,
+      ...color, x, y, cap.circle,
     ], slot * 108 + 54 + index * 9);
   });
+};
+
+const collapseFootprint = (vertices: Float32Array, slot: number, sample: Endpoint, offset: number): void => {
+  for (let index = 0; index < 6; index += 1) {
+    vertices.set([...sample.point, ...sample.color, 0, 0, 0], slot * 108 + offset + index * 9);
+  }
+};
+
+const writeFootprintStrip = (vertices: Float32Array, slot: number, from: Edges, to: Edges,
+  fromColor: Vector, toColor: Vector): void => {
+  const corners = [from[0], from[1], to[0], from[1], to[1], to[0]];
+  for (let index = 0; index < 6; index += 1) {
+    const color = index === 0 || index === 1 || index === 3 ? fromColor : toColor;
+    vertices.set([...corners[index], ...color, 0, 0, 0], slot * 108 + index * 9);
+  }
 };
 
 // Connectivity is explicit: coincident vertices in separate strokes never share normals.
@@ -174,8 +190,7 @@ const createFootprintNormals = () => {
   return {
     get buffer() { return buffer; },
     clear() { samples.clear(); },
-    add(vertices: Float32Array, slot: number, previous: number | undefined, mark: (slot: number) => void,
-      hasIncoming = previous !== undefined) {
+    add(vertices: Float32Array, slot: number, previous: number | undefined, mark: (slot: number) => void) {
       positions = vertices;
       if (buffer.length !== vertices.length / 3) {
         const grown = new Float32Array(vertices.length / 3);
@@ -184,7 +199,7 @@ const createFootprintNormals = () => {
       }
       const fallback = unit(areaNormal(vertices, slot * 108 + 54)) ?? [0, 0, 1];
       const sample: NormalSample = { previous, fallback };
-      if (hasIncoming) {
+      if (previous !== undefined) {
         const a = areaNormal(vertices, slot * 108);
         const b = areaNormal(vertices, slot * 108 + 27);
         sample.corners = [a, addVectors(a, b), addVectors(a, b), b];
@@ -205,7 +220,7 @@ const createFootprintNormals = () => {
 };
 
 const validateDeposit = (pose: Pose, elapsedSeconds: number, width: number, direction: Point3D,
-  color: Vector, footprint?: BrushFootprint): { point: Vector; normalized: Vector } => {
+  color: Vector, footprint: BrushFootprint): { point: Vector; normalized: Vector } => {
   const point: Vector = [pose.x, pose.y, pose.z ?? 0];
   if (!point.every(Number.isFinite)) throw new RangeError('pose coordinates must be finite');
   if (!Number.isFinite(elapsedSeconds)) throw new RangeError('elapsedSeconds must be finite');
@@ -221,187 +236,110 @@ const validateDeposit = (pose: Pose, elapsedSeconds: number, width: number, dire
   const scaled: Vector = [side[0] / scale, side[1] / scale, side[2] / scale];
   const length = Math.hypot(...scaled);
   const normalized: Vector = [scaled[0] / length, scaled[1] / length, scaled[2] / length];
-  if (footprint) {
-    if (footprint.shape !== undefined && footprint.shape !== 'circle' && footprint.shape !== 'square') {
-      throw new RangeError('footprint shape must be circle or square');
-    }
-    const axes = [footprint.axisX, footprint.axisY].map((axis): Vector => [axis.x, axis.y, axis.z]);
-    const scaledAxes = axes.map((axis): Vector => {
-      if (!axis.every(Number.isFinite)) throw new RangeError('footprint axes must be finite');
-      const axisScale = Math.max(...axis.map(Math.abs));
-      if (axisScale === 0) throw new RangeError('footprint axes must be nonzero');
-      return [axis[0] / axisScale, axis[1] / axisScale, axis[2] / axisScale];
-    });
-    const [x, y] = scaledAxes;
-    if (Math.hypot(x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2],
-      x[0] * y[1] - x[1] * y[0]) === 0) {
-      throw new RangeError('footprint axes must span a plane');
-    }
+  if (footprint.shape !== 'circle' && footprint.shape !== 'square') {
+    throw new RangeError('footprint shape must be circle or square');
+  }
+  const axes = [footprint.axisX, footprint.axisY].map((axis): Vector => [axis.x, axis.y, axis.z]);
+  const scaledAxes = axes.map((axis): Vector => {
+    if (!axis.every(Number.isFinite)) throw new RangeError('footprint axes must be finite');
+    const axisScale = Math.max(...axis.map(Math.abs));
+    if (axisScale === 0) throw new RangeError('footprint axes must be nonzero');
+    return [axis[0] / axisScale, axis[1] / axisScale, axis[2] / axisScale];
+  });
+  const [x, y] = scaledAxes;
+  if (Math.hypot(x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2],
+    x[0] * y[1] - x[1] * y[0]) === 0) {
+    throw new RangeError('footprint axes must span a plane');
   }
   return { point, normalized };
 };
 
 /** Deposits a frozen ribbon body with moving end caps until its sample budget is full. */
-export const createRibbonBrush = (maxSamples = 12000): RibbonGeometry & {
-  add(pose: Pose, elapsedSeconds: number, width: number, side: Point3D, color?: Vector, footprint?: BrushFootprint): void;
-  breakStroke(): void;
-  clear(): void;
-} => {
+export const createRibbonBrush = (maxSamples = 12000): PaintBrush => {
   if (!Number.isSafeInteger(maxSamples) || maxSamples < 1) {
     throw new RangeError('maxSamples must be a positive safe integer');
   }
-  const maxSegments = maxSamples - 1;
   let vertices = new Float32Array(0);
-  let colors = new Float32Array(0);
+  const normals = createFootprintNormals();
   let count = 0;
-  let samples = 0;
   let revision = 0;
-  let dirtySlot: number | undefined;
+  let dirtySlots: number[] = [];
   let endpoint: Endpoint | undefined;
   let elapsed: number | undefined;
-  let footprintVertices = new Float32Array(0);
-  const footprintNormals = createFootprintNormals();
-  let endpointFootprintSlot: number | undefined;
-  let footprintCount = 0;
-  let footprintRevision = 0;
-  let footprintDirtySlot: number | undefined;
-  let footprintDirtyPreviousSlot: number | undefined;
-  let strokeStartSlot: number | undefined;
-  let strokeStart: { point: Vector; color: Vector; x: Vector; y: Vector; circle: number; finalized: boolean } | undefined;
-  let strokeEnd: { slot: number; point: Vector; color: Vector } | undefined;
+  let strokeStart: FootprintCap | undefined;
   const breakStroke = (): void => {
     endpoint = undefined;
-    endpointFootprintSlot = undefined;
-    strokeStartSlot = undefined;
     strokeStart = undefined;
-    strokeEnd = undefined;
   };
   const footprints: PaintFootprints = {
-    get vertices() { return footprintVertices; },
-    get normals() { return footprintNormals.buffer; },
-    get count() { return footprintCount; },
-    get revision() { return footprintRevision; },
-    get dirtySlot() { return footprintDirtySlot; },
-    get dirtyPreviousSlot() { return footprintDirtyPreviousSlot; },
+    get vertices() { return vertices; },
+    get normals() { return normals.buffer; },
+    get count() { return count; },
+    get revision() { return revision; },
+    start: 0,
+    get dirtySlots() { return dirtySlots; },
   };
 
   return {
-    get vertices() { return vertices; },
-    get colors() { return colors; },
-    get count() { return count; },
-    get next() { return vertices.length === 0 ? 0 : count % (vertices.length / 18); },
-    get revision() { return revision; },
-    get dirtySlot() { return dirtySlot; },
-    get full() { return samples === maxSamples; },
+    get full() { return count === maxSamples; },
     footprints,
     breakStroke,
     clear() {
       count = 0;
-      samples = 0;
       breakStroke();
       elapsed = undefined;
-      dirtySlot = undefined;
+      dirtySlots = [];
+      normals.clear();
       revision += 1;
-      footprintCount = 0;
-      footprintNormals.clear();
-      footprintDirtySlot = undefined;
-      footprintDirtyPreviousSlot = undefined;
-      footprintRevision += 1;
     },
-    add(pose, elapsedSeconds, width, direction, color = [1, 0, 0], footprint) {
+    add(pose, elapsedSeconds, width, direction, color, footprint) {
       const { point, normalized } = validateDeposit(pose, elapsedSeconds, width, direction, color, footprint);
 
-      if (samples === maxSamples || elapsedSeconds === elapsed) return;
+      if (count === maxSamples || elapsedSeconds === elapsed) return;
       elapsed = elapsedSeconds;
       if (width === 0) {
         breakStroke();
         return;
       }
       if (endpoint && equal(endpoint.point, point)) return;
-      const to = edgesFor(point, normalized, width);
-      if (endpoint) {
-        const slot = count;
-        if (vertices.length / 18 <= slot) {
-          const capacity = Math.min(maxSegments, Math.max(slot + 1, vertices.length / 18 * 2, 1));
-          const grown = new Float32Array(capacity * 18);
-          grown.set(vertices);
-          vertices = grown;
-          const grownColors = new Float32Array(capacity * 18);
-          grownColors.set(colors);
-          colors = grownColors;
-        }
-        // A stroke's first point has no motion direction yet. Orient its initial
-        // footprint using the first segment while retaining its own width/color.
+      const slot = count;
+      if (vertices.length / 108 <= slot) {
+        const capacity = Math.min(maxSamples, Math.max(slot + 1, vertices.length / 108 * 2, 1));
+        const grown = new Float32Array(capacity * 108);
+        grown.set(vertices);
+        vertices = grown;
+      }
+      const sample: Endpoint = { point, width, color: [color[0], color[1], color[2]] };
+      const cap = captureCap(footprint);
+      const previous = endpoint ? slot - 1 : undefined;
+      // Submit each connector immediately before its cap so later paint wins
+      // at equal-depth crossings.
+      if (endpoint && previous !== undefined) {
+        // Use the first segment to orient its starting edges at the original width.
         const from = endpoint.edges ?? edgesFor(endpoint.point, normalized, endpoint.width);
-        vertices.set([...from[0], ...from[1], ...to[0], ...from[1], ...to[1], ...to[0]], slot * 18);
-        colors.set([...endpoint.color, ...endpoint.color, ...color, ...endpoint.color, ...color, ...color], slot * 18);
-        count += 1;
-        dirtySlot = slot;
-        revision += 1;
+        sample.edges = edgesFor(point, normalized, width);
+        writeFootprintStrip(vertices, slot, from, sample.edges, endpoint.color, color);
+        if (strokeStart) {
+          writeFootprintCap(vertices, previous, endpoint.point, endpoint.color, strokeStart, slot * 108);
+          strokeStart = undefined;
+        } else {
+          collapseFootprint(vertices, previous, endpoint, 54);
+        }
+      } else {
+        collapseFootprint(vertices, slot, sample, 0);
+        strokeStart = cap;
       }
-      if (footprint) {
-        const slot = footprintCount;
-        if (footprintVertices.length / 108 <= slot) {
-          const capacity = Math.min(maxSamples, Math.max(slot + 1, footprintVertices.length / 108 * 2, 1));
-          const grown = new Float32Array(capacity * 108);
-          grown.set(footprintVertices);
-          footprintVertices = grown;
-        }
-        footprintDirtyPreviousSlot = undefined;
-        if (endpoint && strokeStart && !strokeStart.finalized && strokeStartSlot !== undefined) {
-          writeFootprintCap(footprintVertices, strokeStartSlot, strokeStart.point, strokeStart.color,
-            alignAxes(strokeStart.x, strokeStart.y, triangleNormal(vertices, (count - 1) * 18)), strokeStart.circle);
-          strokeStart.finalized = true;
-          footprintDirtyPreviousSlot = strokeStartSlot;
-        }
-        if (strokeEnd && strokeEnd.slot !== strokeStartSlot) {
-          // The former head is now body. Keep its connector, but remove its cap
-          // so only the stroke's original start and current end remain visible.
-          for (let index = 0; index < 6; index += 1) {
-            footprintVertices.set([...strokeEnd.point, ...strokeEnd.color, 0, 0, 0],
-              strokeEnd.slot * 108 + 54 + index * 9);
-          }
-          footprintDirtyPreviousSlot = strokeEnd.slot;
-        }
-        // Keep each connecting strip immediately before its cap so later paint
-        // wins at equal-depth crossings when the archive is drawn in one call.
-        for (let index = 0; index < 6; index += 1) {
-          const stripOffset = (count - 1) * 18 + index * 3;
-          footprintVertices.set([
-            ...(endpoint ? vertices.subarray(stripOffset, stripOffset + 3) : point),
-            ...(endpoint ? colors.subarray(stripOffset, stripOffset + 3) : color),
-            0, 0, 0,
-          ], slot * 108 + index * 9);
-        }
-        const { axisX, axisY } = footprint;
-        const x: Vector = [axisX.x, axisX.y, axisX.z];
-        const y: Vector = [axisY.x, axisY.y, axisY.z];
-        const circle = footprint.shape === 'square' ? 0 : 1;
-        writeFootprintCap(footprintVertices, slot, point, color, alignAxes(x, y,
-          endpoint ? triangleNormal(vertices, (count - 1) * 18 + 9) : undefined), circle);
-        footprintNormals.add(footprintVertices, slot, endpoint ? endpointFootprintSlot : undefined, (changed) => {
-          if (changed !== slot) footprintDirtyPreviousSlot = changed;
-        }, endpoint !== undefined);
-        endpointFootprintSlot = slot;
-        footprintCount += 1;
-        footprintDirtySlot = slot;
-        footprintRevision += 1;
-        if (strokeStartSlot === undefined) {
-          strokeStartSlot = slot;
-          strokeStart = { point, color: [color[0], color[1], color[2]], x, y, circle, finalized: false };
-        }
-        strokeEnd = { slot, point, color: [color[0], color[1], color[2]] };
-      }
-      if (!footprint) endpointFootprintSlot = undefined;
-      endpoint = { point, edges: endpoint ? to : undefined, width, color: [color[0], color[1], color[2]] };
-      samples += 1;
+      writeFootprintCap(vertices, slot, point, color, cap, previous === undefined ? undefined : slot * 108 + 27);
+      dirtySlots = [];
+      normals.add(vertices, slot, previous, (changed) => { dirtySlots.push(changed); });
+      endpoint = sample;
+      count += 1;
+      revision += 1;
     },
   };
 };
 
-interface TrimmingSample extends Endpoint {
-  axes: Edges;
-  circle: number;
+interface TrimmingSample extends Endpoint, FootprintCap {
   hasIncoming: boolean;
 }
 
@@ -420,18 +358,12 @@ export const createTrimmingPaintBrush = (maxSamples = 12000): PaintBrush => {
   let elapsed: number | undefined;
   let endpoint: TrimmingSample | undefined;
   let headSlot: number | undefined;
-  const collapse = (slot: number, sample: TrimmingSample, offset: number): void => {
-    for (let index = 0; index < 6; index += 1) {
-      vertices.set([...sample.point, ...sample.color, 0, 0, 0], slot * 108 + offset + index * 9);
-    }
-  };
   const mark = (slot: number): void => {
     if (!dirtySlots.includes(slot)) dirtySlots.push(slot);
   };
-  const cap = (slot: number, target?: Vector): void => {
+  const cap = (slot: number, triangleOffset?: number): void => {
     const sample = samples[slot];
-    writeFootprintCap(vertices, slot, sample.point, sample.color,
-      alignAxes(sample.axes[0], sample.axes[1], target), sample.circle);
+    writeFootprintCap(vertices, slot, sample.point, sample.color, sample, triangleOffset);
     mark(slot);
   };
   const breakStroke = (): void => { endpoint = undefined; headSlot = undefined; };
@@ -442,8 +374,6 @@ export const createTrimmingPaintBrush = (maxSamples = 12000): PaintBrush => {
     get start() { return start; },
     get revision() { return revision; },
     get dirtySlots() { return dirtySlots; },
-    get dirtySlot() { return dirtySlots[0]; },
-    get dirtyPreviousSlot() { return dirtySlots[1]; },
   };
   return {
     get full() { return count === maxSamples; },
@@ -459,7 +389,7 @@ export const createTrimmingPaintBrush = (maxSamples = 12000): PaintBrush => {
       footprintNormals.clear();
       breakStroke();
     },
-    add(pose, elapsedSeconds, width, direction, color = [1, 0, 0], footprint) {
+    add(pose, elapsedSeconds, width, direction, color, footprint) {
       const { point, normalized } = validateDeposit(pose, elapsedSeconds, width, direction, color, footprint);
       if (elapsedSeconds === elapsed) return;
       elapsed = elapsedSeconds;
@@ -470,18 +400,9 @@ export const createTrimmingPaintBrush = (maxSamples = 12000): PaintBrush => {
       const previous = endpoint;
       const previousSlot = headSlot;
       const to = edgesFor(point, normalized, width);
-      // Production supplies its captured world-space footprint. The default is
-      // an orthogonal dab for callers using the shared optional-footprint contract.
-      const perpendicular = footprint ? undefined
-        : unit(cross(normalized, Math.abs(normalized[2]) < 0.9 ? [0, 0, 1] : [0, 1, 0]))!;
-      const scaledAxis = (axis: Vector): Vector => [axis[0] * width / 2, axis[1] * width / 2, axis[2] * width / 2];
-      const axes: Edges = footprint ? [
-        [footprint.axisX.x, footprint.axisX.y, footprint.axisX.z],
-        [footprint.axisY.x, footprint.axisY.y, footprint.axisY.z],
-      ] : [scaledAxis(normalized), scaledAxis(perpendicular!)];
       const sample: TrimmingSample = {
         point, color: [color[0], color[1], color[2]], width,
-        edges: previous ? to : undefined, axes, circle: footprint?.shape === 'square' ? 0 : 1,
+        edges: previous ? to : undefined, ...captureCap(footprint),
         hasIncoming: previous !== undefined && maxSamples > 1,
       };
       if (!overwriting) {
@@ -499,28 +420,24 @@ export const createTrimmingPaintBrush = (maxSamples = 12000): PaintBrush => {
       samples[slot] = sample;
       if (sample.hasIncoming && previous) {
         const from = previous.edges ?? edgesFor(previous.point, normalized, previous.width);
-        const corners = [from[0], from[1], to[0], from[1], to[1], to[0]];
-        for (let index = 0; index < 6; index += 1) {
-          vertices.set([...corners[index], ...(index === 0 || index === 1 || index === 3 ? previous.color : sample.color),
-            0, 0, 0], slot * 108 + index * 9);
-        }
+        writeFootprintStrip(vertices, slot, from, to, previous.color, sample.color);
       } else {
-        collapse(slot, sample, 0);
+        collapseFootprint(vertices, slot, sample, 0);
       }
-      cap(slot, sample.hasIncoming ? triangleNormal(vertices, slot * 108 + 27, 9) : undefined);
+      cap(slot, sample.hasIncoming ? slot * 108 + 27 : undefined);
       if (overwriting && maxSamples > 1 && samples[start].hasIncoming) {
         const tail = samples[start];
         tail.hasIncoming = false;
-        collapse(start, tail, 0);
+        collapseFootprint(vertices, start, tail, 0);
         const next = (start + 1) % maxSamples;
-        cap(start, samples[next].hasIncoming ? triangleNormal(vertices, next * 108, 9) : undefined);
+        cap(start, samples[next].hasIncoming ? next * 108 : undefined);
       }
       if (previous && previousSlot !== undefined && previousSlot !== slot) {
         if (!previous.hasIncoming) {
           // Both a stroke start and a newly exposed archive tail keep their cap.
-          cap(previousSlot, triangleNormal(vertices, slot * 108, 9));
+          cap(previousSlot, slot * 108);
         } else {
-          collapse(previousSlot, previous, 54);
+          collapseFootprint(vertices, previousSlot, previous, 54);
           mark(previousSlot);
         }
       }

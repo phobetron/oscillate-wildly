@@ -1,9 +1,9 @@
-import { PAINT_SLOT_FLOATS, PAINT_CAP_OFFSET, ribbonVertex, capVertex, paintVertex } from './geometry';
+import { PAINT_SLOT_FLOATS, PAINT_CAP_OFFSET, capVertex, paintVertex } from './geometry';
 import { describe, expect, it } from '@rstest/core';
 import { createRibbonBrush } from '../../../src/webgl/ribbon';
 
 const up = { x: 0, y: 1, z: 0 };
-const flat = { axisX: { x: 2, y: 0, z: 0 }, axisY: { x: 0, y: 3, z: 0 } };
+const flat = { shape: 'circle' as const, axisX: { x: 2, y: 0, z: 0 }, axisY: { x: 0, y: 3, z: 0 } };
 const visibleCaps = (vertices: Float32Array, count: number): number[] =>
   Array.from({ length: count }, (_, slot) => slot).filter((slot) => {
     const a = capVertex(vertices, slot, 0);
@@ -27,12 +27,12 @@ describe('world-space ribbon brush', () => {
       const stationary = brush.footprints.vertices;
       brush.add({ x: 2, y: 0, z: 3 }, 1, 6, up, [0, 1, 0], footprint);
       expect(brush.footprints.vertices).not.toBe(stationary);
-      expect(brush.footprints.dirtyPreviousSlot).toBe(0);
+      expect(brush.footprints.dirtySlots).toEqual([1, 0]);
       for (const slot of [0, 1]) {
         const cap = [0, 1, 2].map((index) => capVertex(brush.footprints.vertices, slot, index).slice(0, 3));
         const capNormal = normal(...cap as [number[], number[], number[]]);
         const triangle = slot === 0 ? [0, 1, 2] : [3, 4, 5];
-        const stripNormal = normal(...triangle.map((index) => ribbonVertex(brush.vertices, 0, index)) as [number[], number[], number[]]);
+        const stripNormal = normal(...triangle.map((index) => paintVertex(brush.footprints.vertices, 1, index).slice(0, 3)) as [number[], number[], number[]]);
         expect(Math.abs(capNormal.reduce((sum, value, index) => sum + value * stripNormal[index], 0))).toBeCloseTo(1, 6);
         expect(Math.hypot(...cap[1].map((value, index) => value - cap[0][index])) / 2).toBeCloseTo(2, 6);
         expect(Math.hypot(...cap[2].map((value, index) => value - cap[0][index])) / 2).toBeCloseTo(Math.sqrt(10), 6);
@@ -46,35 +46,34 @@ describe('world-space ribbon brush', () => {
       const before = brush.footprints.vertices.slice();
       brush.add({ x: 20, y: 10, z: -20 }, 1, 20, { x: 1, y: 0, z: 0 }, [0, 0, 1], flat);
       expect(Array.from(brush.footprints.vertices)).toEqual(Array.from(before));
-      brush.add({ x: 4, y: 3, z: -1 }, 2, 4, up, undefined, footprint);
+      brush.add({ x: 4, y: 3, z: -1 }, 2, 4, up, [1, 0, 0], footprint);
       expect(Array.from(brush.footprints.vertices.slice(0, PAINT_SLOT_FLOATS))).toEqual(Array.from(finalized));
-      expect(brush.footprints.dirtyPreviousSlot).toBe(1);
+      expect(brush.footprints.dirtySlots).toEqual([2, 1]);
     }
   });
 
   it('keeps incoming footprint axes for a degenerate connecting triangle', () => {
     const brush = createRibbonBrush();
     const alongPath = { x: 1, y: 0, z: 0 };
-    brush.add({ x: 0, y: 0 }, 0, 2, alongPath, undefined, flat);
+    brush.add({ x: 0, y: 0 }, 0, 2, alongPath, [1, 0, 0], flat);
     const start = brush.footprints.vertices.slice(0, PAINT_SLOT_FLOATS);
-    brush.add({ x: 10, y: 0 }, 1, 2, alongPath, undefined, flat);
+    brush.add({ x: 10, y: 0 }, 1, 2, alongPath, [1, 0, 0], flat);
     expect(Array.from(brush.footprints.vertices.slice(0, PAINT_SLOT_FLOATS))).toEqual(Array.from(start));
     expect(capVertex(brush.footprints.vertices, 1, 0).slice(0, 3)).toEqual([8, -3, 0]);
-    expect(brush.footprints.dirtyPreviousSlot).toBe(0);
+    expect(brush.footprints.dirtySlots).toEqual([1, 0]);
   });
 
   it('keeps only start and current end caps, preserving connectors and captured styles', () => {
     const brush = createRibbonBrush(6);
     brush.add({ x: 0, y: 0 }, 0, 4, up, [1, 0, 0], flat);
     const start = brush.footprints.vertices.slice(0, PAINT_SLOT_FLOATS);
-    expect(brush.footprints.dirtyPreviousSlot).toBeUndefined();
+    expect(brush.footprints.dirtySlots).toEqual([0]);
     brush.add({ x: 10, y: 0 }, 1, 4, up, [0, 1, 0], flat);
     const connector = brush.footprints.vertices.slice(PAINT_SLOT_FLOATS, 162);
-    expect(brush.footprints.dirtyPreviousSlot).toBe(0);
+    expect(brush.footprints.dirtySlots).toEqual([1, 0]);
     brush.add({ x: 20, y: 0 }, 2, 6, up, [0, 0, 1], { ...flat, shape: 'square' });
     expect(visibleCaps(brush.footprints.vertices, 3)).toEqual([0, 2]);
-    expect(brush.footprints.dirtyPreviousSlot).toBe(1);
-    expect(brush.footprints.dirtySlot).toBe(2);
+    expect(brush.footprints.dirtySlots).toEqual([2, 1]);
     expect(Array.from(brush.footprints.vertices.slice(0, PAINT_SLOT_FLOATS))).toEqual(Array.from(start));
     expect(Array.from(brush.footprints.vertices.slice(PAINT_SLOT_FLOATS, 162))).toEqual(Array.from(connector));
     for (let index = 0; index < 6; index += 1) {
@@ -86,28 +85,27 @@ describe('world-space ribbon brush', () => {
     expect(Array.from(brush.footprints.vertices)).toEqual(Array.from(before));
     brush.breakStroke();
     brush.add({ x: 100, y: 0 }, 3, 4, up, [1, 0, 0], flat);
-    expect(brush.footprints.dirtyPreviousSlot).toBeUndefined();
+    expect(brush.footprints.dirtySlots).toEqual([3]);
     brush.add({ x: 110, y: 0 }, 4, 4, up, [1, 0, 0], flat);
-    expect(brush.footprints.dirtyPreviousSlot).toBe(3);
+    expect(brush.footprints.dirtySlots).toEqual([4, 3]);
     brush.add({ x: 120, y: 0 }, 5, 4, up, [1, 0, 0], flat);
     expect(visibleCaps(brush.footprints.vertices, 6)).toEqual([0, 2, 3, 5]);
-    expect(brush.footprints.dirtyPreviousSlot).toBe(4);
+    expect(brush.footprints.dirtySlots).toEqual([5, 4]);
     expect(brush.full).toBe(true);
     const capped = brush.footprints.vertices.slice();
-    brush.add({ x: 130, y: 0 }, 6, 4, up, undefined, flat);
+    brush.add({ x: 130, y: 0 }, 6, 4, up, [1, 0, 0], flat);
     expect(Array.from(brush.footprints.vertices)).toEqual(Array.from(capped));
     brush.clear();
-    expect(brush.footprints.dirtyPreviousSlot).toBeUndefined();
-    brush.add({ x: 200, y: 0 }, 0, 4, up, undefined, flat);
+    expect(brush.footprints.dirtySlots).toEqual([]);
+    brush.add({ x: 200, y: 0 }, 0, 4, up, [1, 0, 0], flat);
     expect(visibleCaps(brush.footprints.vertices, 1)).toEqual([0]);
-    expect(brush.footprints.dirtyPreviousSlot).toBeUndefined();
+    expect(brush.footprints.dirtySlots).toEqual([0]);
   });
 
   it('stamps frozen world quads with local circle/square masks at each sample', () => {
     for (const shape of ['circle', 'square'] as const) {
       const brush = createRibbonBrush();
       brush.add({ x: 10, y: 20, z: 30 }, 0, 4, up, [0, 1, 0], { ...flat, shape });
-      expect(brush.count).toBe(0);
       expect(brush.footprints.count).toBe(1);
       for (let index = 0; index < 6; index += 1) {
         expect(paintVertex(brush.footprints.vertices, 0, index))
@@ -120,12 +118,9 @@ describe('world-space ribbon brush', () => {
       });
       brush.add({ x: 11, y: 20, z: 30 }, 1, 4, up, [0, 0, 1], { ...flat, shape });
       expect(brush.footprints.count).toBe(2);
-      expect(brush.footprints.dirtySlot).toBe(1);
       expect(brush.footprints.revision).toBe(2);
-      for (let index = 0; index < 6; index += 1) {
-        const packed = paintVertex(brush.footprints.vertices, 1, index);
-        expect(packed).toEqual([...ribbonVertex(brush.vertices, 0, index), ...ribbonVertex(brush.colors, 0, index), 0, 0, 0]);
-      }
+      expect(paintVertex(brush.footprints.vertices, 1, 0)).toEqual([10, 18, 30, 0, 1, 0, 0, 0, 0]);
+      expect(paintVertex(brush.footprints.vertices, 1, 2)).toEqual([11, 18, 30, 0, 0, 1, 0, 0, 0]);
     }
   });
 
@@ -138,11 +133,8 @@ describe('world-space ribbon brush', () => {
     brush.add({ x: 0, y: 4 }, 3, 2, { x: 1, y: 0, z: 0 }, [0, 1, 0], flat);
     expect(brush.footprints.count).toBe(4);
     expect(capVertex(brush.footprints.vertices, 0, 0).slice(3, 6)).toEqual([1, 0, 0]);
-    for (let index = 0; index < 6; index += 1) {
-      const packed = paintVertex(brush.footprints.vertices, 3, index);
-      expect(packed.slice(0, 3)).toEqual(ribbonVertex(brush.vertices, 1, index));
-      expect(packed.slice(3)).toEqual([0, 1, 0, 0, 0, 0]);
-    }
+    expect(paintVertex(brush.footprints.vertices, 3, 0)).toEqual([-1, -4, 0, 0, 1, 0, 0, 0, 0]);
+    expect(paintVertex(brush.footprints.vertices, 3, 2)).toEqual([-1, 4, 0, 0, 1, 0, 0, 0, 0]);
     // Stroke starts have no connecting area, so lifting does not add a bridge.
     for (let index = 0; index < 6; index += 1) {
       expect(paintVertex(brush.footprints.vertices, 2, index).slice(0, 3))
@@ -153,7 +145,7 @@ describe('world-space ribbon brush', () => {
 
   it('keeps 3D footprint planes and captured styles frozen on redraws and later paint', () => {
     const brush = createRibbonBrush();
-    const footprint = { axisX: { x: 0, y: 2, z: 0 }, axisY: { x: 0, y: 0, z: 3 } };
+    const footprint = { shape: 'circle' as const, axisX: { x: 0, y: 2, z: 0 }, axisY: { x: 0, y: 0, z: 3 } };
     const color: [number, number, number] = [1, 0, 0];
     brush.add({ x: 5, y: 0, z: 0 }, 0, 4, up, color, footprint);
     const before = brush.footprints.vertices.slice();
@@ -178,11 +170,10 @@ describe('world-space ribbon brush', () => {
     let first: Float32Array | undefined;
     for (let index = 0; index < 5; index += 1) {
       if (index > 1) brush.breakStroke();
-      brush.add({ x: index * 10, y: 0 }, index, 4, up, undefined, flat);
+      brush.add({ x: index * 10, y: 0 }, index, 4, up, [1, 0, 0], flat);
       if (index === 0) first = brush.footprints.vertices;
       if (index === 1) expect(brush.footprints.vertices).not.toBe(first);
     }
-    expect(brush.count).toBe(1);
     expect(brush.full).toBe(true);
     expect(brush.footprints.count).toBe(5);
     expect(brush.footprints.vertices.length).toBe(5 * PAINT_SLOT_FLOATS);
@@ -193,35 +184,33 @@ describe('world-space ribbon brush', () => {
     const before = buffer.slice();
     const revision = brush.footprints.revision;
     brush.breakStroke();
-    brush.add({ x: 100, y: 0 }, 6, 4, up, undefined, flat);
+    brush.add({ x: 100, y: 0 }, 6, 4, up, [1, 0, 0], flat);
     expect(brush.footprints.revision).toBe(revision);
     expect(Array.from(buffer)).toEqual(Array.from(before));
     brush.clear();
     expect(brush.footprints.vertices).toBe(buffer);
     expect(brush.footprints.count).toBe(0);
-    expect(brush.footprints.dirtySlot).toBeUndefined();
     expect(brush.footprints.revision).toBe(revision + 1);
-    brush.add({ x: 200, y: 0 }, 0, 4, up, undefined, flat);
+    brush.add({ x: 200, y: 0 }, 0, 4, up, [1, 0, 0], flat);
     expect(brush.footprints.count).toBe(1);
     expect(capVertex(buffer, 0, 0)[0]).toBe(198);
   });
 
   it('paints a stationary single-sample footprint and skips zero width', () => {
     const brush = createRibbonBrush(1);
-    brush.add({ x: 0, y: 0 }, 0, 0, up, undefined, flat);
+    brush.add({ x: 0, y: 0 }, 0, 0, up, [1, 0, 0], flat);
     expect(brush.footprints.count).toBe(0);
     expect(brush.full).toBe(false);
-    brush.add({ x: 0, y: 0 }, 1, 4, up, undefined, flat);
+    brush.add({ x: 0, y: 0 }, 1, 4, up, [1, 0, 0], flat);
     expect(brush.footprints.count).toBe(1);
     expect(brush.full).toBe(true);
-    expect(brush.count).toBe(0);
-    brush.add({ x: 1, y: 0 }, 2, 4, up, undefined, flat);
+    brush.add({ x: 1, y: 0 }, 2, 4, up, [1, 0, 0], flat);
     expect(brush.footprints.count).toBe(1);
   });
 
   it('validates footprint planes and shapes before mutating even a frozen brush', () => {
     const brush = createRibbonBrush(1);
-    brush.add({ x: 0, y: 0 }, 0, 4, up, undefined, flat);
+    brush.add({ x: 0, y: 0 }, 0, 4, up, [1, 0, 0], flat);
     const before = brush.footprints.vertices.slice();
     for (const footprint of [
       { ...flat, axisX: { x: 0, y: 0, z: 0 } },
@@ -229,7 +218,7 @@ describe('world-space ribbon brush', () => {
       { ...flat, axisY: { x: 4, y: 0, z: 0 } },
       { ...flat, shape: 'triangle' as 'circle' },
     ]) {
-      expect(() => brush.add({ x: 1, y: 0 }, 1, 4, up, undefined, footprint)).toThrow(RangeError);
+      expect(() => brush.add({ x: 1, y: 0 }, 1, 4, up, [1, 0, 0], footprint)).toThrow(RangeError);
     }
     expect(brush.footprints.revision).toBe(1);
     expect(Array.from(brush.footprints.vertices)).toEqual(Array.from(before));

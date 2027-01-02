@@ -34,40 +34,37 @@ export const createPaintRenderer = ({ gl, bindGeometry, geometryProgram, applyLi
   let footprintsVertices: Float32Array | undefined;
   let footprintsNormals: Float32Array | undefined;
   let footprintsBufferCapacity = 0;
-  let footprintsNormalBufferCapacity = 0;
   let footprintsRevision: number | undefined;
 
   return {
     drawPaintFootprints(geometry: PaintFootprints, projection: Float32Array): void {
       const capacity = geometry.vertices.length / 108;
-      if (geometry.normals && geometry.normals.length !== capacity * 36) {
+      if (geometry.normals.length !== capacity * 36) {
         throw new RangeError('WebGL paint normals must match world position storage');
       }
       if (!Number.isInteger(capacity) || !Number.isSafeInteger(geometry.count) || geometry.count < 0 || geometry.count > capacity) {
         throw new RangeError('WebGL paint footprints must contain a valid sample count');
       }
-      const start = geometry.start ?? 0;
+      const { start, dirtySlots } = geometry;
       if (!Number.isSafeInteger(start) || start < 0 || (capacity > 0 ? start >= capacity : start !== 0)) {
         throw new RangeError('WebGL paint footprint start sample must be within storage');
       }
-      const dirtySlots = geometry.dirtySlots ?? (geometry.dirtySlot === undefined ? undefined :
-        [geometry.dirtySlot, ...(geometry.dirtyPreviousSlot === undefined ? [] : [geometry.dirtyPreviousSlot])]);
-      for (const slot of [geometry.dirtySlot, geometry.dirtyPreviousSlot, ...(geometry.dirtySlots ?? [])]) {
-        if (slot !== undefined && (!Number.isSafeInteger(slot) || slot < 0 || slot >= capacity)) {
+      for (const slot of dirtySlots) {
+        if (!Number.isSafeInteger(slot) || slot < 0 || slot >= capacity) {
           throw new RangeError('WebGL paint footprint dirty sample must be within storage');
         }
       }
       if (geometry.count === 0) return;
       const changed = geometry.revision !== footprintsRevision;
       const fullUpload = !footprintsBuffer || footprintsVertices !== geometry.vertices || footprintsNormals !== geometry.normals || footprintsBufferCapacity !== geometry.vertices.length ||
-        (changed && (dirtySlots === undefined || footprintsRevision === undefined || geometry.revision !== footprintsRevision + 1));
+        (changed && (footprintsRevision === undefined || geometry.revision !== footprintsRevision + 1));
       const ranges: [number, number][] = [];
       if (fullUpload) {
         ranges.push([0, geometry.vertices.length]);
-      } else if (changed && dirtySlots) {
+      } else if (changed) {
         // Merge only physically adjacent slots. Ring wrap leaves two uploads,
         // avoiding a resubmission of the unchanged history between them.
-        for (const slot of [...new Set(dirtySlots)].sort((a, b) => a - b)) {
+        for (const slot of [...dirtySlots].sort((a, b) => a - b)) {
           const previous = ranges[ranges.length - 1];
           if (previous && previous[1] === slot * 108) previous[1] = (slot + 1) * 108;
           else ranges.push([slot * 108, (slot + 1) * 108]);
@@ -84,11 +81,9 @@ export const createPaintRenderer = ({ gl, bindGeometry, geometryProgram, applyLi
             throw new RangeError('WebGL paint footprint vertices must contain finite positions, RGB in [0, 1], local coordinates in [-1, 1], and a circle flag of zero or one');
           }
         }
-        if (geometry.normals) {
-          for (let index = from / 3; index < to / 3; index++) {
-            if (!Number.isFinite(geometry.normals[index])) {
-              throw new RangeError('WebGL paint normals must be finite');
-            }
+        for (let index = from / 3; index < to / 3; index++) {
+          if (!Number.isFinite(geometry.normals[index])) {
+            throw new RangeError('WebGL paint normals must be finite');
           }
         }
       }
@@ -96,12 +91,14 @@ export const createPaintRenderer = ({ gl, bindGeometry, geometryProgram, applyLi
         try {
           footprintsProgram = geometryProgram(footprintsVertex, shapedColorFragment, ['corner', 'paintColor', 'paintLocal', 'paintCircle', 'paintNormal'], true);
           footprintsBuffer = required(gl.createBuffer(), 'paint footprints buffer');
+          footprintsNormalBuffer = required(gl.createBuffer(), 'paint normals buffer');
           footprintsProjection = required(gl.getUniformLocation(footprintsProgram, 'projection'), 'paint footprints projection uniform');
           footprintsNormalProjection = required(gl.getUniformLocation(footprintsProgram, 'normalProjection'), 'paint normal projection uniform');
         } catch (error) {
           if (footprintsProgram) deleteGeometryProgram(footprintsProgram);
           if (footprintsBuffer) gl.deleteBuffer(footprintsBuffer);
-          footprintsProgram = footprintsBuffer = undefined;
+          if (footprintsNormalBuffer) gl.deleteBuffer(footprintsNormalBuffer);
+          footprintsProgram = footprintsBuffer = footprintsNormalBuffer = undefined;
           throw error;
         }
       }
@@ -125,23 +122,15 @@ export const createPaintRenderer = ({ gl, bindGeometry, geometryProgram, applyLi
       gl.vertexAttribPointer(2, 2, gl.FLOAT, false, stride, 6 * Float32Array.BYTES_PER_ELEMENT);
       gl.enableVertexAttribArray(3);
       gl.vertexAttribPointer(3, 1, gl.FLOAT, false, stride, 8 * Float32Array.BYTES_PER_ELEMENT);
-      if (geometry.normals) {
-        const created = !footprintsNormalBuffer;
-        if (created) footprintsNormalBuffer = required(gl.createBuffer(), 'paint normals buffer');
-        gl.bindBuffer(gl.ARRAY_BUFFER, footprintsNormalBuffer!);
-        if (footprintsNormalBufferCapacity !== geometry.normals.length || created) {
-          gl.bufferData(gl.ARRAY_BUFFER, geometry.normals.byteLength, gl.DYNAMIC_DRAW);
-          footprintsNormalBufferCapacity = geometry.normals.length;
-        }
-        for (const [from, to] of ranges) {
-          gl.bufferSubData(gl.ARRAY_BUFFER, from / 3 * Float32Array.BYTES_PER_ELEMENT, geometry.normals.subarray(from / 3, to / 3));
-        }
-        gl.enableVertexAttribArray(4);
-        gl.vertexAttribPointer(4, 3, gl.FLOAT, false, 0, 0);
-      } else {
-        gl.disableVertexAttribArray(4);
-        gl.vertexAttrib3f(4, 0, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, footprintsNormalBuffer!);
+      if (resized) {
+        gl.bufferData(gl.ARRAY_BUFFER, geometry.normals.byteLength, gl.DYNAMIC_DRAW);
       }
+      for (const [from, to] of ranges) {
+        gl.bufferSubData(gl.ARRAY_BUFFER, from / 3 * Float32Array.BYTES_PER_ELEMENT, geometry.normals.subarray(from / 3, to / 3));
+      }
+      gl.enableVertexAttribArray(4);
+      gl.vertexAttribPointer(4, 3, gl.FLOAT, false, 0, 0);
       footprintsNormals = geometry.normals;
       gl.enable(gl.DEPTH_TEST);
       gl.depthMask(true);
@@ -159,6 +148,13 @@ export const createPaintRenderer = ({ gl, bindGeometry, geometryProgram, applyLi
             ? projection[column * 4 + row] / length * (row === 2 ? -1 : 1)
             : row === column ? 1 : 0;
         }
+      }
+      if (projection[2] === 0 && projection[6] === 0 && projection[10] === 0) {
+        // Planar geometry has constant visibility depth. Derive the
+        // view-facing axis from projected right and up, including X/Z and Y/Z views.
+        normalProjection[2] = normalProjection[3] * normalProjection[7] - normalProjection[6] * normalProjection[4];
+        normalProjection[5] = normalProjection[6] * normalProjection[1] - normalProjection[0] * normalProjection[7];
+        normalProjection[8] = normalProjection[0] * normalProjection[4] - normalProjection[3] * normalProjection[1];
       }
       gl.uniformMatrix3fv(footprintsNormalProjection, false, normalProjection);
       // Connectors and endpoint caps share chronological submission; interior
