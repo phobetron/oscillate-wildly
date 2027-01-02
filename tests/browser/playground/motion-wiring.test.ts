@@ -9,33 +9,172 @@ test.beforeEach(async ({ page }) => {
   await expect(page.locator('#pause')).toHaveText('Resume');
 });
 
-for (const flow of ['top-to-bottom', 'bottom-to-top', 'left-to-right', 'right-to-left']) {
-  test(`Helix ${flow} input changes rendered screen progression`, async ({ page }) => {
+for (const direction of ['forward', 'reverse']) {
+  test(`Helix ${direction} playback progresses along the Z axis`, async ({ page }) => {
     const { change, animate } = await webglControls(page);
     await change('#webgl-camera', 'front');
-    await page.getByRole('combobox', { name: 'Flow direction', exact: true }).selectOption(flow);
+    await page.getByRole('combobox', { name: 'Direction', exact: true }).selectOption(direction);
     const first = await animate(0.4);
     const second = await animate(0.4);
-    assert.ok(first.center && second.center, `${flow} paints its front view`);
-    const horizontal = flow === 'left-to-right' || flow === 'right-to-left';
-    const delta = second.center[horizontal ? 0 : 1] - first.center[horizontal ? 0 : 1];
+    assert.ok(first.center && second.center, `${direction} paints its front view`);
+    const delta = second.center[1] - first.center[1];
     // readPixels uses bottom-to-top rows, opposite CSS screen Y.
-    const positive = flow === 'left-to-right' || flow === 'bottom-to-top';
-    assert.ok(positive ? delta > 1 : delta < -1, `${flow} front view progresses in the selected screen direction`);
+    assert.ok(direction === 'reverse' ? delta > 1 : delta < -1, `${direction} front view progresses in the selected screen direction`);
   });
 }
 
-test('Helix rotation input mirrors the rendered depth size cue', async ({ page }) => {
-  const { change, readout, animate } = await webglControls(page);
+test('Helix signed turns mirror the rendered depth size cue at the same axial position', async ({ page }) => {
+  const { change, readout } = await webglControls(page);
   await change('#webgl-camera', 'front');
-  await page.getByRole('combobox', { name: 'Rotation direction', exact: true }).selectOption('counter-clockwise');
-  await animate(0.4);
-  const counterClockwiseSize = (await readout()).size;
-  await page.getByRole('combobox', { name: 'Rotation direction', exact: true }).selectOption('clockwise');
-  await animate(0.4);
-  const clockwiseSize = (await readout()).size;
-  assert.ok(counterClockwiseSize - clockwiseSize > 0.4, 'Reversed rotation mirrors the depth cue at the same early phase');
-  assert.ok(Math.abs(counterClockwiseSize + clockwiseSize - 1.25) < 0.05, 'Opposite rotation cues mirror around the native .625 midpoint');
+  const positive = await change('#parameter-phase', 0.0625);
+  const positiveSize = (await readout()).size;
+  const negative = await change('#parameter-turns', -4);
+  const negativeSize = (await readout()).size;
+  assert.ok(positive.center && negative.center, 'Both windings render a marker');
+  assert.ok(Math.abs(positive.center[1] - negative.center[1]) < 1, 'Reversing the winding preserves the axial position');
+  assert.ok(positiveSize - negativeSize > 0.6, 'Reversing the winding mirrors the depth cue');
+});
+
+test('Ellipse inclination tilts the XYZ view and supplies a planar size cue', async ({ page }) => {
+  const { change, readout } = await webglControls(page);
+  await change('#motion', 'ellipse');
+  await expect(page.locator('#motion optgroup[label="True 3D"] option[value="ellipse"]')).toHaveCount(1);
+  await expect(page.locator('#webgl-view')).toHaveValue('spatial');
+  await expect(page.locator('#webgl-lighting')).toBeEnabled();
+  const inclination = page.getByRole('spinbutton', { name: 'Inclination (degrees)' });
+  await expect(inclination).toHaveValue('0');
+
+  const level = await change('#webgl-camera', 'front');
+  const levelReadout = await readout();
+  assert.equal(levelReadout.size, 1);
+  const inclined = await change('#parameter-inclinationDegrees', 60);
+  const near = await readout();
+  assert.equal(near.time, 0);
+  assert.equal(near.pause, 'Resume');
+  assert.ok(near.depth < levelReadout.depth, 'Positive Z is nearer from the front');
+  assert.ok(near.size > levelReadout.size, 'The near marker grows in camera space');
+
+  const opposite = await change('#parameter-phase', 0.5);
+  const far = await readout();
+  assert.ok(far.depth > levelReadout.depth, 'The opposite end of the ellipse has negative Z');
+  assert.ok(far.size < levelReadout.size, 'The far marker shrinks in camera space');
+  assert.ok(level.center && inclined.center && opposite.center);
+  const midY = (inclined.center[1] + opposite.center[1]) / 2;
+  assert.ok(inclined.center[1] > midY, 'The front camera keeps positive Y up');
+  assert.ok(Math.abs((inclined.center[1] - midY) / (level.center[1] - midY) - 0.5) < 0.03,
+    'A 60-degree inclination halves the front-view height');
+
+  const stage = page.locator('#webgl-stage');
+  await stage.press('ArrowUp');
+  await expect(page.locator('#webgl-camera')).toHaveValue('custom');
+  const orbited = await readout();
+  assert.notEqual(orbited.depth, far.depth, 'Orbit changes view depth at the same phase');
+  assert.notEqual(orbited.size, far.size, 'Orbit recalculates marker size for the camera direction');
+  assert.equal(orbited.time, far.time);
+  assert.equal(orbited.pause, 'Resume');
+  assert.equal((await change('#webgl-camera', 'front')).hash, opposite.hash);
+
+  await change('#webgl-view', 'planar');
+  assert.deepEqual(await readout(), { time: far.time, size: 0.57, depth: 0.5, pause: 'Resume' });
+  await expect(page.locator('#webgl-camera')).toBeDisabled();
+  await expect(page.locator('#webgl-lighting')).toBeDisabled();
+  await expect(stage).not.toHaveAttribute('data-orbit-enabled');
+
+  await change('#webgl-view', 'spatial');
+  await change('#parameter-radiusX', 12);
+  await change('#parameter-radiusY', 8);
+  const edgeOnFar = await change('#parameter-inclinationDegrees', 90);
+  const edgeOnNear = await change('#parameter-phase', 0);
+  assert.ok(edgeOnFar.center && edgeOnNear.center, 'Both endpoints render at large radii');
+  assert.ok(Math.abs(edgeOnNear.center[1] - edgeOnFar.center[1]) < 1, 'An edge-on ellipse projects its endpoints to the same height');
+  const edgeOnReadout = await readout();
+  await inclination.fill('');
+  await inclination.press('Tab');
+  await expect(inclination).toHaveValue('90');
+  await expect(inclination).toHaveAccessibleDescription(/enter a finite number/i);
+  assert.deepEqual(await readout(), edgeOnReadout, 'Rejected input preserves the paused ellipse');
+
+  await change('#webgl-view', 'planar');
+  // The untilted planar diameter fits in a finite span while the larger
+  // camera bounds would overflow.
+  await change('#parameter-radiusY', '8e307');
+  const planarEdge = await readout();
+  await change('#webgl-view', 'spatial');
+  await expect(page.locator('#webgl-view')).toHaveValue('planar');
+  await expect(page.locator('#webgl-view')).toHaveAccessibleDescription(/ellipse radii must fit a finite camera view/i);
+  assert.deepEqual(await readout(), planarEdge, 'Rejected camera keeps the paused planar view');
+});
+
+for (const [motion, label] of [['rose', 'Rose'], ['vander-pol', 'Van der Pol']] as const) {
+  test(`${label} inclination changes projection and size in spatial and planar views`, async ({ page }) => {
+    const { change, readout } = await webglControls(page);
+    await change('#motion', motion);
+    await expect(page.locator(`#motion optgroup[label="True 3D"] option[value="${motion}"]`)).toHaveCount(1);
+    await expect(page.locator('#webgl-view')).toHaveValue('spatial');
+    await expect(page.locator('#webgl-lighting')).toBeEnabled();
+    await expect(page.locator('#depth-strength')).toBeEnabled();
+    const inclination = page.getByRole('spinbutton', { name: 'Inclination (degrees)' });
+    await expect(inclination).toHaveValue('0');
+    if (motion === 'rose') await change('#parameter-phase', 0.05);
+
+    const level = await change('#webgl-camera', 'front');
+    const levelFrame = await readout();
+    const tilted = await change('#parameter-inclinationDegrees', 60);
+    const tiltedFrame = await readout();
+    assert.ok(tiltedFrame.depth < levelFrame.depth && tiltedFrame.size > levelFrame.size,
+      'Tilting positive Y toward the camera makes the paused marker nearer and larger');
+    assert.ok(level.center && tilted.center);
+    const stage = page.locator('#webgl-stage');
+    const middleY = await stage.evaluate((canvas: HTMLCanvasElement) => (canvas.height - 1) / 2);
+    assert.ok(Math.abs((tilted.center[1] - middleY) / (level.center[1] - middleY) - 0.5) < 0.05,
+      'Tilting 60 degrees halves the projected height relative to the camera target');
+
+    await stage.press('ArrowDown');
+    await expect(page.locator('#webgl-camera')).toHaveValue('custom');
+    assert.notEqual((await readout()).depth, tiltedFrame.depth);
+    assert.equal((await readout()).time, tiltedFrame.time);
+    assert.equal((await change('#webgl-camera', 'front')).hash, tilted.hash);
+
+    await change('#webgl-view', 'planar');
+    await expect(stage).not.toHaveAttribute('data-orbit-enabled');
+    const planar = await readout();
+    assert.equal(planar.time, tiltedFrame.time);
+    assert.equal(planar.depth, 0.5);
+    assert.ok(planar.size > 1, 'Positive model Z increases planar size');
+    await change('#depth-strength', 0);
+    assert.equal((await readout()).size, 1);
+    await change('#depth-strength', 1);
+    await change('#parameter-inclinationDegrees', -60);
+    const inverted = await readout();
+    assert.ok(inverted.size < 1, 'Negative model Z decreases planar size');
+    assert.equal(inverted.pause, 'Resume');
+    await inclination.fill('');
+    await inclination.press('Tab');
+    await expect(inclination).toHaveValue('-60');
+    await expect(inclination).toHaveAccessibleDescription(/enter a finite number/i);
+    assert.deepEqual(await readout(), inverted);
+  });
+}
+
+test('spatial size follows the camera for Lissajous, Lorenz, and the Duffing cylinder', async ({ page }) => {
+  const { change, readout } = await webglControls(page);
+  for (const motion of ['lissajous', 'lorenz', 'duffing']) {
+    await change('#motion', motion);
+    const front = await change('#webgl-camera', 'front');
+    const frontFrame = await readout();
+    const oblique = await change('#webgl-camera', 'oblique');
+    const obliqueFrame = await readout();
+    assert.ok(front.count > 0 && oblique.count > 0, `${motion} paints its paused seed from both angles`);
+    assert.ok([frontFrame.size, obliqueFrame.size].every((size) => size >= 0.5 && size <= 1.5));
+    assert.notEqual(obliqueFrame.size, frontFrame.size, `${motion} sizes the same point relative to the camera`);
+    assert.notEqual(oblique.count, front.count, `${motion} applies its scale to the pixels`);
+    assert.equal(obliqueFrame.time, frontFrame.time);
+    assert.equal(obliqueFrame.pause, 'Resume');
+    if (motion === 'duffing') {
+      await change('#flat-marker-scale', true);
+      assert.deepEqual(await readout(), { ...obliqueFrame, size: 1 });
+    }
+  }
 });
 
 test('Duffing cylindrical projection remains continuous across forcing phase wrap', async ({ page }) => {

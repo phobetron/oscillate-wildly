@@ -42,7 +42,7 @@
             <button type="button" class="button theme-toggle" data-variant="ghost" aria-label="Switch to dark mode" disabled></button>
           </div>
         </div>
-        <p class="intro">Explore parametric curves, oscillators, and attractors across four renderers. Use WebGL for 3D Lissajous, helix, and Lorenz motion or Duffing phase space, with optional lighting for retained geometry.</p>
+        <p class="intro">Explore parametric curves, oscillators, and attractors across four renderers. Use WebGL to orbit any motion in 3D, with optional lighting for retained geometry.</p>
       </header>
       <div class="tabs" role="tablist" aria-label="Renderer">
         <button id="tab-webgl" type="button" role="tab" data-renderer="webgl" aria-controls="panel-webgl" aria-selected="true" tabindex="0">WebGL</button>
@@ -62,6 +62,14 @@
                   <button class="button" id="pause" type="button" aria-describedby="playback-note">Pause</button>
                   <button class="button" data-variant="outline" id="reset" type="button" aria-describedby="playback-note">Reset</button>
                   <button class="button" data-variant="outline" id="clear-drawing" type="button" aria-describedby="playback-note" data-renderers="webgl">Clear drawing</button>
+                  <label class="frame-rate-cap">Frame rate cap
+                    <select id="fps">
+                      <option value="" selected>Uncapped</option>
+                      <option value="15">15 fps</option>
+                      <option value="30">30 fps</option>
+                      <option value="60">60 fps</option>
+                    </select>
+                  </label>
                   <button class="button" data-variant="ghost" id="defaults" type="button">Restore playground defaults</button>
                 </div>
                 <p id="playback-note" class="control-note" role="status" hidden></p>
@@ -82,10 +90,10 @@
                   <label>Motion
                     <select id="motion">
                       <optgroup label="True 3D">
-                        <option value="helix">Helix</option><option value="lissajous">Lissajous</option><option value="lorenz">Lorenz</option>
+                        <option value="ellipse">Ellipse</option><option value="helix" selected>Helix</option><option value="lissajous">Lissajous</option><option value="lorenz">Lorenz</option><option value="rose">Rose</option><option value="vander-pol">Van der Pol</option>
                       </optgroup>
-                      <optgroup label="Other motions">
-                        <option value="duffing">Duffing</option><option value="ellipse">Ellipse</option><option value="rose">Rose</option><option value="vander-pol">Van der Pol</option>
+                      <optgroup label="Phase space">
+                        <option value="duffing">Duffing</option>
                       </optgroup>
                     </select>
                   </label>
@@ -136,13 +144,14 @@
                     <output id="marker-size-value" for="marker-size">9 px</output>
                     <input id="marker-size" type="range" min="3" max="24" value="9" step="1" />
                   </div>
+                  <label><input id="flat-marker-scale" type="checkbox" aria-describedby="marker-scale-note" /> Constant marker size</label>
                   <label>Depth strength <input id="depth-strength" type="number" min="0" step="any" value="1" required aria-describedby="marker-scale-note" /></label>
                   <label><input id="clamp-marker-scale" type="checkbox" /> Clamp marker scale</label>
                   <div class="field-grid" data-field-row>
                     <label>Minimum marker scale <input id="min-marker-scale" type="number" min="0" step="any" value="0.25" required disabled aria-describedby="marker-scale-note" /></label>
                     <label>Maximum marker scale <input id="max-marker-scale" type="number" min="0" step="any" value="1" required disabled aria-describedby="marker-scale-note" /></label>
                   </div>
-                  <p id="marker-scale-note" class="control-note">Depth strength varies size around the base marker radius; zero keeps the base size. Optional clamps bound the size multiplier for every motion. Rose and Van der Pol have no size depth cue.</p>
+                  <p id="marker-scale-note" class="control-note">Constant marker size uses the base radius. Depth strength varies size around that radius. In 3D, size follows the camera direction. Optional clamps bound the size multiplier.</p>
                   <label id="marker-shape-control" data-renderers="webgl">Marker shape
                     <select id="webgl-shape"><option value="circle" selected>Circle</option><option value="square">Square</option></select>
                   </label>
@@ -174,7 +183,7 @@
                   <label id="camera-preset-control" data-spatial-only hidden>Camera preset
                     <select id="webgl-camera"><option value="custom" disabled>Dragged view</option><option value="front">Front</option><option value="oblique" selected>Oblique</option></select>
                   </label>
-                  <p id="webgl-note" class="control-note">Choose WebGL for 3D Lissajous, Helix, Lorenz, or Duffing phase space.</p>
+                  <p id="webgl-note" class="control-note">Choose WebGL for 3D Ellipse, Lissajous, Helix, Lorenz, or Duffing phase space.</p>
                 </fieldset>
               </details>
               <details id="shading-config" data-renderers="webgl" data-spatial-only hidden>

@@ -1,6 +1,5 @@
-import type { Framing, MarkerScaleOptions, MotionSource } from '../core';
+import type { Frame, Framing, MarkerScaleOptions, MotionSample, MotionSource, PlaybackOptions, Pose, RendererController, SampleOf } from '../core';
 import { createController } from '../runtime';
-import type { Controller, Frame } from '../runtime';
 
 /**
  * Elements used by {@link animateDom}.
@@ -21,14 +20,15 @@ export interface DomTargets {
 }
 
 /** Receives each frame when a consumer replaces the default marker renderer. */
-export type DomRender<State> = (frame: Frame<State>, targets: DomTargets) => void;
+export type DomRender<Sample extends MotionSample> = (frame: Frame<Sample>, targets: DomTargets) => void;
 
-export interface AnimateDomOptions<State> {
+export interface AnimateDomOptions<Sample extends MotionSample> extends PlaybackOptions {
   readonly framing?: Framing;
   readonly markerScale?: MarkerScaleOptions;
-  readonly autoplay?: boolean;
-  /** Replaces the default transform, depth, and opacity rendering completely. */
-  readonly render?: DomRender<State>;
+  /** Maps a model sample to the position and appearance used for display. */
+  readonly mapSample?: (sample: Sample) => Pose;
+  /** Replaces the default transform, scale, and opacity rendering completely. */
+  readonly render?: DomRender<Sample>;
 }
 
 const required = <ElementType>(value: ElementType | null | undefined, name: string): ElementType => {
@@ -41,11 +41,11 @@ const required = <ElementType>(value: ElementType | null | undefined, name: stri
 const translatedTransform = (
   x: number,
   y: number,
-  depth: number | undefined,
+  markerScale: number | undefined,
   originalTransform: string,
 ): string => {
   const translation = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
-  const scale = depth === undefined ? '' : ` scale(${Math.abs(depth)})`;
+  const scale = markerScale === undefined ? '' : ` scale(${markerScale})`;
   const preserved = originalTransform === '' ? '' : ` ${originalTransform}`;
   return `${translation}${scale}${preserved}`;
 };
@@ -56,11 +56,16 @@ const translatedTransform = (
  * Coordinates come from the viewport's CSS-pixel rectangle and locate the
  * marker's center, including when its size changes.
  */
-export const animateDom = <State>(
+export function animateDom<S extends MotionSample, M extends MotionSource<S> = MotionSource<S>>(
   targets: DomTargets,
-  motion: MotionSource<State>,
-  options: AnimateDomOptions<State> = {},
-): Controller => {
+  motion: M,
+  options?: AnimateDomOptions<SampleOf<M>>,
+): RendererController;
+export function animateDom<Sample extends MotionSample>(
+  targets: DomTargets,
+  motion: MotionSource<Sample>,
+  options: AnimateDomOptions<Sample> = {},
+): RendererController {
   const viewport = required(targets?.viewport, 'viewport');
   const marker = required(targets?.marker, 'marker');
   const originalTransform = marker.style.transform;
@@ -82,9 +87,9 @@ export const animateDom = <State>(
       }
 
       marker.style.transform = translatedTransform(
-        frame.position.x,
-        frame.position.y,
-        frame.pose.depth,
+        frame.screen.x,
+        frame.screen.y,
+        frame.pose.scale,
         originalTransform,
       );
       marker.style.opacity = frame.pose.opacity === undefined
@@ -93,11 +98,13 @@ export const animateDom = <State>(
     },
     framing: options.framing,
     markerScale: options.markerScale,
+    mapSample: options.mapSample,
     autoplay: options.autoplay,
+    fps: options.fps,
     offscreen: false,
     onDispose: () => {
       marker.style.transform = originalTransform;
       marker.style.opacity = originalOpacity;
     },
   });
-};
+}

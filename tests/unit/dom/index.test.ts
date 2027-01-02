@@ -34,17 +34,20 @@ describe('animateDom', () => {
     controller.dispose();
   });
 
-  test('uses viewport-relative CSS pixels and restores marker styles on dispose', () => {
+  test('uses mapped CSS pixels and appearance, then restores marker styles on dispose', () => {
     const viewport = element(200, 100);
     const marker = element(0, 0, { transform: 'rotate(10deg)', opacity: '0.7' });
 
     const controller = animateDom(
       { viewport, marker },
-      fixedMotion({ x: 0, y: 0, depth: 0.5, opacity: 0.25 }),
-      { autoplay: false },
+      fixedMotion({ x: 1, y: 0 }),
+      {
+        autoplay: false,
+        mapSample: (sample) => ({ x: -sample.x, y: sample.y, scale: 0.5, opacity: 0.25 }),
+      },
     );
 
-    expect(marker.style.transform).toBe('translate(100px, 50px) translate(-50%, -50%) scale(0.5) rotate(10deg)');
+    expect(marker.style.transform).toBe('translate(66px, 50px) translate(-50%, -50%) scale(0.5) rotate(10deg)');
     expect(marker.style.opacity).toBe('0.25');
     controller.dispose();
     expect(marker.style.transform).toBe('rotate(10deg)');
@@ -60,8 +63,9 @@ describe('animateDom', () => {
       autoplay: false,
       render: (frame, targets) => {
         calls += 1;
-        expect(frame.position).toMatchObject({ x: 100, y: 50 });
-        expect(frame.project({ x: 1, y: 1 })).toMatchObject({ x: 200, y: 150 });
+        expect(frame.sample).toEqual({ x: 0, y: 0, phase: 0 });
+        expect(frame.screen).toMatchObject({ x: 100, y: 50 });
+        expect(frame.project({ x: 1, y: 1 })).toMatchObject({ x: 134, y: 84 });
         expect(targets).toEqual({ viewport, marker });
       },
     });
@@ -80,11 +84,11 @@ describe('animateDom', () => {
     const first = animateDom({ viewport, marker: firstMarker }, fixedMotion({ x: -0.5, y: 0 }), { autoplay: false });
     const second = animateDom({ viewport, marker: secondMarker }, fixedMotion({ x: 0.5, y: 0 }), { autoplay: false });
 
-    expect(firstMarker.style.transform).toBe('translate(25px, 50px) translate(-50%, -50%)');
-    expect(secondMarker.style.transform).toBe('translate(75px, 50px) translate(-50%, -50%)');
+    expect(firstMarker.style.transform).toBe('translate(33px, 50px) translate(-50%, -50%)');
+    expect(secondMarker.style.transform).toBe('translate(67px, 50px) translate(-50%, -50%)');
     first.dispose();
     expect(firstMarker.style.transform).toBe('');
-    expect(secondMarker.style.transform).toBe('translate(75px, 50px) translate(-50%, -50%)');
+    expect(secondMarker.style.transform).toBe('translate(67px, 50px) translate(-50%, -50%)');
     second.dispose();
     expect(secondMarker.style.transform).toBe('');
   });

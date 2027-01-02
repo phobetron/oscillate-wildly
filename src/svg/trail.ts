@@ -1,5 +1,4 @@
-import type { Pose } from '../core';
-import type { Frame } from '../runtime';
+import type { Frame, MotionSample, Pose } from '../core';
 import { createTrailHistory } from '../runtime/trail';
 import { cssPointToSvgPoint, svgPathData } from './coordinates';
 
@@ -12,8 +11,8 @@ export interface SvgTrailOptions {
   readonly maxSamples?: number;
 }
 
-export interface SvgTrail<State> {
-  render(frame: Frame<State>): void;
+export interface SvgTrail<Sample extends MotionSample = MotionSample> {
+  render<S extends Sample>(frame: Frame<S>): void;
   clear(): void;
   dispose(): void;
 }
@@ -23,13 +22,13 @@ export interface SvgTrail<State> {
  * SVG path. Samples stay in world space so a later viewport or framing change
  * reprojects the entire retained trail consistently.
  */
-export const createSvgTrail = <State>(options: SvgTrailOptions): SvgTrail<State> => {
+export const createSvgTrail = <Sample extends MotionSample>(options: SvgTrailOptions): SvgTrail<Sample> => {
   const { viewport, path } = options;
   const history = createTrailHistory<Pose>(options.maxSamples);
   const initialPath = path.getAttribute('d');
   let disposed = false;
 
-  const write = (frame: Frame<State>): void => {
+  const write = (frame: Pick<Frame<Sample>, 'project'>): void => {
     const subpaths = history.segments().map((samples) => svgPathData(
       samples.map((pose) => cssPointToSvgPoint(viewport, frame.project(pose), path)),
     ));

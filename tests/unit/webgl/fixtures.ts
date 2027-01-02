@@ -1,6 +1,5 @@
 import { expect } from '@rstest/core';
-import type { AnalyticMotionSource, OrthographicCamera } from '../../../src/core';
-import type { RuntimePlatform } from '../../../src/runtime';
+import type { AnalyticMotion, AnalyticSample, OrthographicCamera, Pose } from '../../../src/core';
 
 // A recording boundary for the WebGL calls made by our renderer. It models buffer
 // uploads and context loss only; shader compilation and rasterization are covered
@@ -84,26 +83,6 @@ export const fakeGL = (derivatives = true) => {
   };
 };
 
-export class Platform implements RuntimePlatform {
-  callbacks = new Map<number, (time: number) => void>();
-  next = 1;
-  visible = true;
-  reduced = false;
-  visibility?: (visible: boolean) => void;
-  preference?: (reduced: boolean) => void;
-  intersection?: (visible: boolean) => void;
-  resize?: () => void;
-  requestAnimationFrame(callback: (time: number) => void) { const id = this.next++; this.callbacks.set(id, callback); return id; }
-  cancelAnimationFrame(id: unknown) { this.callbacks.delete(id as number); }
-  isDocumentVisible = () => this.visible;
-  prefersReducedMotion = () => this.reduced;
-  observeVisibility = (callback: (visible: boolean) => void) => { this.visibility = callback; return () => { this.visibility = undefined; }; };
-  observeReducedMotion = (callback: (reduced: boolean) => void) => { this.preference = callback; return () => { this.preference = undefined; }; };
-  observeIntersection = (_target: object, callback: (visible: boolean) => void) => { this.intersection = callback; return () => { this.intersection = undefined; }; };
-  observeResize = (_target: object, callback: () => void) => { this.resize = callback; return () => { this.resize = undefined; }; };
-  fire(time: number) { const pending = [...this.callbacks.values()]; this.callbacks.clear(); pending.forEach((callback) => callback(time)); }
-}
-
 export class Canvas extends EventTarget {
   width = 400;
   height = 200;
@@ -115,12 +94,17 @@ export class Canvas extends EventTarget {
   asElement() { return this as unknown as HTMLCanvasElement; }
 }
 
-export const source = (): AnalyticMotionSource<number> => ({
-  kind: 'analytic', periodSeconds: 1,
-  bounds: { minX: -1, maxX: 1, minY: -1, maxY: 1 },
-  sample: (time) => ({ state: time, pose: { x: time, y: 0, depth: 2, opacity: 0.1 } }),
-  reset() {},
-});
+export type FixtureSample = AnalyticSample & Pose;
+
+export const source = (): AnalyticMotion<FixtureSample> => {
+  const at = (phase: number): FixtureSample => ({ x: phase, y: 0, phase, scale: 2, opacity: 0.1 });
+  return {
+    kind: 'analytic', periodSeconds: 1,
+    bounds: { minX: -1, maxX: 1, minY: -1, maxY: 1 },
+    sample: (time) => ({ ...at(time % 1), x: time }),
+    at,
+  };
+};
 
 export const camera: OrthographicCamera = {
   position: { x: 0, y: 0, z: 10 }, near: 1, far: 21,

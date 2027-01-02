@@ -42,15 +42,15 @@ test('circle discard leaves farther square corners visible', async ({ page }) =>
   });
 });
 
-test('opaque marker depth scales size and visibility depth clips output', async ({ page }) => {
+test('opaque marker scale sets size and visibility depth clips output', async ({ page }) => {
   await page.evaluate(async () => {
     const { fixture } = window.webglHarness;
     const red = [255, 0, 0, 255];
     const blank = [0, 0, 0, 0];
-    const opaque = fixture([{ pose: { opacity: 0, depth: 0.5 } }]);
+    const opaque = fixture([{ pose: { opacity: 0, scale: 0.5 } }]);
     opaque.pixel(50, 50, red, 'Opaque marker ignores pose opacity');
-    opaque.pixel(54, 50, red, 'Pose depth scales marker radius');
-    opaque.pixel(57, 50, blank, 'Pose depth is size, not visibility depth');
+    opaque.pixel(54, 50, red, 'Pose scale scales marker radius');
+    opaque.pixel(57, 50, blank, 'Pixel outside the scaled radius stays transparent');
     opaque.dispose();
     for (const visibilityDepth of [-0.1, 1.1]) {
       const clipped = fixture([{ visibilityDepth }]);

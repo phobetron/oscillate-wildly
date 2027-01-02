@@ -1,2 +1,2 @@
 export * from './controller';
-export * from './platform';
+export { toPose } from './presentation';

@@ -1,10 +1,5 @@
-import type { Framing, MarkerScaleOptions, MotionSource, Viewport } from '../core';
-import {
-  createController,
-  type Controller,
-  type Frame,
-  type RuntimePlatform,
-} from '../runtime';
+import type { Frame, Framing, MarkerScaleOptions, MotionSample, MotionSource, PlaybackOptions, Pose, RendererController, SampleOf, Viewport } from '../core';
+import { createController } from '../runtime';
 import { cssPointToSvgPoint, measureSvgViewport } from './coordinates';
 
 export interface SvgTargets {
@@ -17,18 +12,17 @@ export interface SvgTargets {
 /** Backward-compatible descriptive name for the SVG target pair. */
 export type SvgAnimationElements = SvgTargets;
 
-export type SvgRender<State> = (frame: Frame<State>, targets: SvgTargets) => void;
+export type SvgRender<Sample extends MotionSample> = (frame: Frame<Sample>, targets: SvgTargets) => void;
 
-export interface AnimateSvgOptions<State> {
+export interface AnimateSvgOptions<Sample extends MotionSample> extends PlaybackOptions {
   readonly framing?: Framing;
   readonly markerScale?: MarkerScaleOptions;
-  readonly autoplay?: boolean;
+  /** Maps a model sample to the position and appearance used for display. */
+  readonly mapSample?: (sample: Sample) => Pose;
   /** Defaults to false so SVG animations continue when scrolled outside the viewport. */
   readonly offscreen?: boolean;
   /** Replaces the default marker transform renderer entirely. */
-  readonly render?: SvgRender<State>;
-  /** Injectable browser services, primarily useful for tests. */
-  readonly platform?: RuntimePlatform;
+  readonly render?: SvgRender<Sample>;
   readonly onReset?: () => void;
   readonly onDispose?: () => void;
 }
@@ -57,13 +51,13 @@ const attributesFor = (marker: SVGGraphicsElement): MarkerAttributes => {
 /**
  * Renders the standard SVG marker transform. It can be composed in a custom
  * render hook after helpers such as `createSvgTrail` without duplicating the
- * CSS-pixel to SVG-coordinate conversion or depth/opacity behavior.
+ * CSS-pixel to SVG-coordinate conversion or scale/opacity behavior.
  */
-export const renderSvgMarker = <State>(frame: Frame<State>, elements: SvgTargets): void => {
+export const renderSvgMarker = <Sample extends MotionSample>(frame: Frame<Sample>, elements: SvgTargets): void => {
   const { viewport, marker } = elements;
   const attributes = attributesFor(marker);
-  const point = cssPointToSvgPoint(viewport, frame.position, marker);
-  const scale = frame.pose.depth ?? 1;
+  const point = cssPointToSvgPoint(viewport, frame.screen, marker);
+  const scale = frame.pose.scale ?? 1;
   const original = attributes.transform ? ` ${attributes.transform}` : '';
   marker.setAttribute('transform', `translate(${point.x} ${point.y}) scale(${scale})${original}`);
   if (frame.pose.opacity === undefined) restoreAttribute(marker, 'opacity', attributes.opacity);
@@ -75,11 +69,16 @@ export const renderSvgMarker = <State>(frame: Frame<State>, elements: SvgTargets
  * are projected in local CSS pixels, then converted through viewBox and
  * preserveAspectRatio without changing consumer SVG geometry or CSS.
  */
-export const animateSvg = <State>(
+export function animateSvg<S extends MotionSample, M extends MotionSource<S> = MotionSource<S>>(
+  targets: SvgTargets,
+  motion: M,
+  options?: AnimateSvgOptions<SampleOf<M>>,
+): RendererController;
+export function animateSvg<Sample extends MotionSample>(
   elements: SvgTargets,
-  motion: MotionSource<State>,
-  options: AnimateSvgOptions<State> = {},
-): Controller => {
+  motion: MotionSource<Sample>,
+  options: AnimateSvgOptions<Sample> = {},
+): RendererController {
   const { viewport, marker } = elements;
   if (!viewport || !marker) throw new TypeError('animateSvg requires existing viewport and marker elements');
 
@@ -94,7 +93,7 @@ export const animateSvg = <State>(
     markerAttributes.delete(marker);
   };
 
-  const defaultRender = (frame: Frame<State>): void => renderSvgMarker(frame, elements);
+  const defaultRender = (frame: Frame<Sample>): void => renderSvgMarker(frame, elements);
 
   const measureViewport = (): Viewport => {
     return measureSvgViewport(viewport);
@@ -111,13 +110,14 @@ export const animateSvg = <State>(
       : defaultRender,
     framing: options.framing,
     markerScale: options.markerScale,
+    mapSample: options.mapSample,
     autoplay: options.autoplay,
+    fps: options.fps,
     offscreen: options.offscreen ?? false,
-    platform: options.platform,
     onReset: options.onReset,
     onDispose: () => {
       restore();
       options.onDispose?.();
     },
   });
-};
+}

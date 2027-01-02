@@ -1,8 +1,9 @@
+import type { Frame, MotionSample } from '../../../src/core';
 import { invalidCapacities } from '../support/adapters';
 import { describe, expect, it } from '@rstest/core';
 import { createCanvasTrail } from '../../../src/canvas/trail';
 import { createHelixMotion } from '../../../src/motions/helix';
-import type { Frame } from '../../../src/runtime';
+import { toPose } from '../../../src/runtime';
 import { context, frame } from './fixtures';
 
 describe('createCanvasTrail', () => {
@@ -13,10 +14,10 @@ describe('createCanvasTrail', () => {
     const render = (time: number, multiplier = 1) => {
       drawing.operations.length = 0;
       const sample = motion.sample(time);
-      trail(drawing.value, {
-        ...frame(0, 0, time), ...sample,
+      trail({
+        ...frame(0, 0, time), sample, pose: toPose(motion, sample), pathSegment: sample.pathSegment,
         project: (pose) => ({ x: pose.x * multiplier, y: pose.y * multiplier, scaleX: multiplier, scaleY: multiplier }),
-      });
+      }, drawing.value);
       return drawing.operations.filter(([name]) => name === 'moveTo' || name === 'lineTo');
     };
     render(0.75);
@@ -36,26 +37,26 @@ describe('createCanvasTrail', () => {
 
   it('reprojects paused history without evicting samples and snapshots mutable poses', () => {
     const drawing = context();
-    const trail = createCanvasTrail<undefined>({ maxSamples: 2 });
+    const trail = createCanvasTrail({ maxSamples: 2 });
     const pose = { x: 1, y: 1 };
-    trail(drawing.value, { ...frame(1, 1), pose });
+    trail({ ...frame(1, 1), pose }, drawing.value);
     pose.x = 2;
     pose.y = 2;
-    trail(drawing.value, { ...frame(2, 2), pose });
+    trail({ ...frame(2, 2), pose }, drawing.value);
     drawing.operations.length = 0;
     const paused = {
       ...frame(3, 3, 2),
       project: (sample: typeof pose) => ({ x: sample.x * 10, y: sample.y * 10, scaleX: 10, scaleY: 10 }),
     };
-    trail(drawing.value, paused);
-    trail(drawing.value, paused);
+    trail(paused, drawing.value);
+    trail(paused, drawing.value);
     expect(drawing.operations.filter(([name]) => name === 'moveTo')).toEqual([
       ['moveTo', 10, 10], ['moveTo', 10, 10],
     ]);
     expect(drawing.operations).toContainEqual(['lineTo', 30, 30]);
     trail.clear();
     drawing.operations.length = 0;
-    trail(drawing.value, paused);
+    trail(paused, drawing.value);
     expect(drawing.operations).toEqual([]);
   });
 
@@ -65,14 +66,14 @@ describe('createCanvasTrail', () => {
 
   it('keeps world-space history bounded and reprojects it after a resize', () => {
     const drawing = context();
-    const trail = createCanvasTrail<undefined>({ maxSamples: 2 });
-    trail(drawing.value, frame(1, 1));
-    trail(drawing.value, frame(2, 2));
-    const resized: Frame<undefined> = {
+    const trail = createCanvasTrail({ maxSamples: 2 });
+    trail(frame(1, 1), drawing.value);
+    trail(frame(2, 2), drawing.value);
+    const resized: Frame<MotionSample> = {
       ...frame(3, 3),
       project: (pose) => ({ ...pose, x: pose.x * 10, y: pose.y * 10, scaleX: 10, scaleY: 10 }),
     };
-    trail(drawing.value, resized);
+    trail(resized, drawing.value);
 
     expect(drawing.operations).toContainEqual(['moveTo', 20, 20]);
     expect(drawing.operations).toContainEqual(['lineTo', 30, 30]);

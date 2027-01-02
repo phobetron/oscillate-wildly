@@ -43,17 +43,23 @@ test('shared settings and explicit motion survive renderer changes', async ({ pa
   await page.locator('#history-config > summary').click();
   await page.selectOption('#fit', 'cover');
   await page.click('#pause');
+  const fps = page.getByRole('combobox', { name: 'Frame rate cap' });
+  await expect(fps).toHaveValue('');
+  await fps.selectOption('30');
   for (const renderer of ['canvas', 'dom', 'svg', 'webgl']) {
     await page.locator(`#tab-${renderer}`).click();
     await expect(page.locator('#motion')).toHaveValue('ellipse');
     await expect(page.locator('#fit')).toHaveValue('cover');
     await expect(page.locator('#pause')).toHaveText('Resume');
+    await expect(fps).toHaveValue('30');
     await expect(page.locator('#host-viewport-config')).toBeVisible({ visible: renderer === 'dom' || renderer === 'svg' });
     await expect(page.locator('#history-config')).toBeVisible({ visible: renderer !== 'dom' });
     await expect(page.locator('#webgl-shape')).toBeVisible({ visible: renderer === 'webgl' });
-    await expect(page.locator('#camera-config')).toBeHidden();
+    await expect(page.locator('#camera-config')).toBeVisible({ visible: renderer === 'webgl' });
     await expect(page.locator('#show-path')).toBeVisible({ visible: renderer === 'canvas' || renderer === 'svg' });
   }
+  await page.click('#defaults');
+  await expect(fps).toHaveValue('');
 });
 
 test('failed renderer switch preserves mounted controls and recovers after correction', async ({ page }) => {
@@ -148,12 +154,12 @@ test('renderer panels fit a narrow viewport', async ({ page }) => {
   }
 });
 
-test('helix direction inputs move the paused seed to the named edge and reject failed changes', async ({ page }) => {
+test('helix playback and geometry settings preserve the paused seed on failed changes', async ({ page }) => {
   await page.locator('#tab-dom').click();
   await page.click('#pause');
   await page.selectOption('#motion', 'helix');
-  const flow = page.getByRole('combobox', { name: 'Flow direction', exact: true });
-  const rotation = page.getByRole('combobox', { name: 'Rotation direction', exact: true });
+  const direction = page.getByRole('combobox', { name: 'Direction', exact: true });
+  const phase = page.getByRole('spinbutton', { name: 'Initial phase', exact: true });
   const seed = () => page.evaluate(() => {
     const stage = document.querySelector('#dom-stage')!.getBoundingClientRect();
     const marker = document.querySelector('#dom-marker')!.getBoundingClientRect();
@@ -167,30 +173,42 @@ test('helix direction inputs move the paused seed to the named edge and reject f
   await page.locator('#marker-config > summary').click();
   await page.locator('#depth-strength').fill('-1');
   await page.locator('#depth-strength').press('Tab');
-  await flow.selectOption('left-to-right');
-  await expect(flow).toHaveValue('top-to-bottom');
+  await direction.selectOption('reverse');
+  await expect(direction).toHaveValue('forward');
   expect(await seed()).toEqual(before);
   await page.locator('#depth-strength').fill('1');
   await page.locator('#depth-strength').press('Tab');
-  await rotation.selectOption('clockwise');
-  for (const direction of ['top-to-bottom', 'bottom-to-top', 'left-to-right', 'right-to-left']) {
-    await flow.selectOption(direction);
-    const position = await seed();
-    const horizontal = direction === 'left-to-right' || direction === 'right-to-left';
-    expect(position.bounds).toEqual(horizontal ? ['0', '2', '-1', '1'] : ['-1', '1', '0', '2']);
-    const coordinate = horizontal ? position.x : position.y;
-    if (direction === 'top-to-bottom' || direction === 'left-to-right') expect(coordinate).toBeLessThan(-1);
-    else expect(coordinate).toBeGreaterThan(1);
-    await expect(page.locator('#pause')).toHaveText('Resume');
-  }
+  expect(before.y).toBeLessThan(-1);
+  await direction.selectOption('reverse');
+  await expect(phase).toHaveAttribute('placeholder', '1');
+  expect((await seed()).y).toBeGreaterThan(1);
+
+  const radius = page.getByRole('spinbutton', { name: 'Radius', exact: true });
+  const length = page.getByRole('spinbutton', { name: 'Length', exact: true });
+  await radius.fill('1.5');
+  await radius.press('Tab');
+  await length.fill('4');
+  await length.press('Tab');
+  await phase.fill('0.5');
+  await phase.press('Tab');
+  expect((await seed()).bounds).toEqual(['-1.5', '1.5', '0', '4']);
+  expect(Math.abs((await seed()).y)).toBeLessThan(1);
+  await expect(page.locator('#pause')).toHaveText('Resume');
+
   await page.selectOption('#motion', 'ellipse');
+  await expect(direction).toHaveValue('forward');
+  await expect(phase).toHaveValue('');
   await page.locator('#tab-svg').click();
   await page.selectOption('#motion', 'helix');
-  await expect(rotation).toHaveValue('clockwise');
-  await expect(flow).toHaveValue('right-to-left');
+  await expect(direction).toHaveValue('reverse');
+  await expect(phase).toHaveValue('0.5');
+  await expect(radius).toHaveValue('1.5');
+  await expect(length).toHaveValue('4');
   await page.click('#defaults');
-  await expect(rotation).toHaveValue('counter-clockwise');
-  await expect(flow).toHaveValue('top-to-bottom');
+  await expect(direction).toHaveValue('forward');
+  await expect(phase).toHaveValue('');
+  await expect(radius).toHaveValue('1');
+  await expect(length).toHaveValue('2');
 });
 
 test('settings expand in place beside the preview and retain their state across renderers', async ({ page }) => {

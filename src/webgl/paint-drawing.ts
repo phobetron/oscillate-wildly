@@ -1,4 +1,4 @@
-import type { Pose } from '../core';
+import type { MotionSample, Pose } from '../core';
 import { writeProjectionMatrix } from './controller';
 import type { WebGLDrawing } from './controller';
 import { createPaintRenderer } from './paint-renderer';
@@ -14,7 +14,7 @@ export interface WebGLPaintOptions {
   readonly limitBehavior?: 'pause' | 'trim-oldest';
 }
 
-export const createPaintDrawing = <State>(paint: WebGLPaintOptions, onPaintLimit?: () => void): WebGLDrawing<State> => {
+export const createPaintDrawing = <Sample extends MotionSample>(paint: WebGLPaintOptions, onPaintLimit?: () => void): WebGLDrawing<Sample> => {
   const initialSteps = paint.initialSteps === undefined ? 0 : paint.initialSteps;
   if (!Number.isSafeInteger(initialSteps) || initialSteps < 0) {
     throw new RangeError('WebGL paint initialSteps must be a nonnegative safe integer');
@@ -27,7 +27,7 @@ export const createPaintDrawing = <State>(paint: WebGLPaintOptions, onPaintLimit
     ? createTrimmingPaintBrush(paint.maxSamples) : createRibbonBrush(paint.maxSamples);
   let previousBrushPose: Pose | undefined;
   let previousBrushPathSegment: number | undefined;
-  let brushBasis: { x: number[]; y: number[]; xx: number; yy: number; xy: number; determinant: number } | undefined;
+  let brushBasis: { x: number[]; y: number[]; xx: number; yy: number; xy: number; determinant: number; preserveViewPlane: boolean } | undefined;
   let currentBrush = false;
   const projection = new Float32Array(16);
   const resetStroke = (): void => {
@@ -44,7 +44,7 @@ export const createPaintDrawing = <State>(paint: WebGLPaintOptions, onPaintLimit
     attach(renderer) {
       const surface = createPaintRenderer(renderer.geometry);
       return {
-        update({ frame, marker }, pause) {
+        update({ frame, marker, camera }, pause) {
           const { pose, project } = frame;
           currentBrush = marker !== null;
           if (marker !== null) {
@@ -53,9 +53,9 @@ export const createPaintDrawing = <State>(paint: WebGLPaintOptions, onPaintLimit
               previousBrushPose = undefined;
               brushBasis = undefined;
             }
-            const radius = (marker.radius ?? 5) * (pose.depth ?? 1);
-            if (!Number.isFinite(radius) || radius < 0 || (marker.radius ?? 5) < 0 || (pose.depth ?? 1) < 0) {
-              throw new RangeError('WebGL brush radius and depth must be finite and non-negative');
+            const radius = (marker.radius ?? 5) * (pose.scale ?? 1);
+            if (!Number.isFinite(radius) || radius < 0 || (marker.radius ?? 5) < 0 || (pose.scale ?? 1) < 0) {
+              throw new RangeError('WebGL brush radius and scale must be finite and non-negative');
             }
             // Calibrate the brush in its starting view once per stroke. Keep
             // this basis for future samples so camera motion cannot twist paint.
@@ -68,7 +68,9 @@ export const createPaintDrawing = <State>(paint: WebGLPaintOptions, onPaintLimit
               const yy = y.reduce((sum, value) => sum + value * value, 0);
               const xy = x.reduce((sum, value, index) => sum + value * y[index], 0);
               const determinant = xx * yy - xy * xy;
-              if (Number.isFinite(determinant) && determinant > 0) brushBasis = { x, y, xx, yy, xy, determinant };
+              if (Number.isFinite(determinant) && determinant > 0) {
+                brushBasis = { x, y, xx, yy, xy, determinant, preserveViewPlane: camera === undefined };
+              }
             }
             const delta = previousBrushPose ? [pose.x - previousBrushPose.x, pose.y - previousBrushPose.y, (pose.z ?? 0) - (previousBrushPose.z ?? 0)] : [0, 0, 0];
             const dx = brushBasis?.x.reduce((sum, value, index) => sum + value * delta[index], 0) ?? 0;
@@ -77,7 +79,7 @@ export const createPaintDrawing = <State>(paint: WebGLPaintOptions, onPaintLimit
             const nx = length > 0 ? -dy / length : 0;
             const ny = length > 0 ? dx / length : 1;
             if (brushBasis && radius > 0) {
-              const { x, y, xx, yy, xy, determinant } = brushBasis;
+              const { x, y, xx, yy, xy, determinant, preserveViewPlane } = brushBasis;
               const a = (yy * nx - xy * ny) / determinant;
               const b = (xx * ny - xy * nx) / determinant;
               const side = { x: x[0] * a + y[0] * b, y: x[1] * a + y[1] * b, z: x[2] * a + y[2] * b };
@@ -90,6 +92,7 @@ export const createPaintDrawing = <State>(paint: WebGLPaintOptions, onPaintLimit
                 shape: marker.shape ?? 'circle',
                 axisX: { x: axisX[0], y: axisX[1], z: axisX[2] },
                 axisY: { x: axisY[0], y: axisY[1], z: axisY[2] },
+                preserveViewPlane,
               });
               previousBrushPose = { ...pose };
               previousBrushPathSegment = frame.pathSegment;

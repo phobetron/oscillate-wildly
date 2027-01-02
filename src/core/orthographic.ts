@@ -1,11 +1,5 @@
 import { projectToCssPixels } from './framing';
-import type { Bounds, Framing, Pose, ProjectedPose, Viewport } from './types';
-
-export interface Point3D {
-  readonly x: number;
-  readonly y: number;
-  readonly z: number;
-}
+import type { Bounds, Framing, Point3D, Pose, ProjectedPose, Viewport } from './types';
 
 /** Fixed view-plane bounds use screen coordinates: positive Y points down. */
 export interface OrthographicCamera {

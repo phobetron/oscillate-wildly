@@ -6,16 +6,18 @@ import {
   createLorenzMotion,
   createRoseMotion,
   createVanderPolMotion,
+  validateOrthographicCamera,
+  type AnalyticMotionOptions,
   type Bounds,
-  type DuffingState,
+  type DuffingSample,
   type FrameFit,
   type Framing,
-  type HelixRotationDirection,
-  type HelixFlowDirection,
+  type MotionSample,
   type MotionSource,
   type MarkerScaleOptions,
   type OrthographicCamera,
   type Point3D,
+  type RendererController,
 } from '../src';
 import { animateCanvas, renderCanvasMarker } from '../src/canvas';
 import { createCanvasPath } from '../src/canvas/path';
@@ -24,7 +26,6 @@ import { animateDom } from '../src/dom';
 import { animateSvg, renderSvgMarker } from '../src/svg';
 import { createSvgStaticPath, type SvgStaticPath } from '../src/svg/path';
 import { createSvgTrail } from '../src/svg/trail';
-import type { Controller } from '../src/runtime';
 import { animateWebGL, type WebGLController, type WebGLFrame, type WebGLMarkerOptions } from '../src/webgl';
 import { orbitCamera } from './orbitCamera';
 
@@ -34,24 +35,43 @@ import { bindUI } from './ui';
 import './styles.css';
 
 type MotionName = 'ellipse' | 'rose' | 'lissajous' | 'helix' | 'vander-pol' | 'duffing' | 'lorenz';
+type AnalyticMotionName = 'ellipse' | 'rose' | 'lissajous' | 'helix';
+type InclinedMotionName = 'ellipse' | 'rose' | 'vander-pol';
+type Direction = NonNullable<AnalyticMotionOptions['direction']>;
 type RendererName = 'canvas' | 'webgl' | 'dom' | 'svg';
 type Parameter = {
-  key: string; label: string; value: number; step?: number; min?: number; max?: number;
-  minExclusive?: boolean; maxExclusive?: boolean; description?: string;
+  key: string; label: string; value?: number; step?: number; min?: number; max?: number;
+  minExclusive?: boolean; nonzero?: boolean; description?: string;
 };
 const positiveRange = { min: 0, minExclusive: true } as const;
 const runawayLimitParameter: Parameter = {
   key: 'runawayLimit', label: 'Runaway state limit', value: 1_000_000, ...positiveRange,
   description: "Reset the motion if any model state's absolute value exceeds this limit.",
 };
+const phaseParameter: Parameter = {
+  key: 'phase', label: 'Initial phase', min: 0, max: 1,
+  description: 'Leave blank to use 0 in Forward or 1 in Reverse.',
+};
+const inclinationParameter: Parameter = {
+  key: 'inclinationDegrees', label: 'Inclination (degrees)', value: 0,
+  description: 'Tilt the motion around the horizontal X axis. From the front, ±90° is edge-on.',
+};
+const ellipseGeometry = { radiusX: 1, radiusY: 1 };
+const helixGeometry = { radius: 1, length: 2, turns: 4 };
+const isAnalyticMotion = (name: MotionName): name is AnalyticMotionName =>
+  name === 'ellipse' || name === 'rose' || name === 'lissajous' || name === 'helix';
 
 const parameterDefinitions: Record<MotionName, readonly Parameter[]> = {
   ellipse: [
     { key: 'periodSeconds', label: 'Period (seconds)', value: 15, ...positiveRange },
-    { key: 'radiusX', label: 'Horizontal radius', value: 1, ...positiveRange },
-    { key: 'radiusY', label: 'Vertical radius', value: 1, ...positiveRange },
+    { key: 'radiusX', label: 'Horizontal radius', value: ellipseGeometry.radiusX, ...positiveRange },
+    { key: 'radiusY', label: 'Vertical radius', value: ellipseGeometry.radiusY, ...positiveRange },
+    inclinationParameter,
   ],
-  rose: [{ key: 'periodSeconds', label: 'Period (seconds)', value: 15 * Math.PI, ...positiveRange }],
+  rose: [
+    { key: 'periodSeconds', label: 'Period (seconds)', value: 15 * Math.PI, ...positiveRange },
+    inclinationParameter,
+  ],
   lissajous: [
     { key: 'periodSeconds', label: 'Period (seconds)', value: 60, ...positiveRange },
     { key: 'cyclesX', label: 'Horizontal cycles', value: 5, min: 1, max: Number.MAX_SAFE_INTEGER, step: 1 },
@@ -60,14 +80,16 @@ const parameterDefinitions: Record<MotionName, readonly Parameter[]> = {
   ],
   helix: [
     { key: 'periodSeconds', label: 'Period (seconds)', value: 12, ...positiveRange },
-    { key: 'turns', label: 'Turns', value: 4, ...positiveRange },
-    { key: 'fadeFraction', label: 'End fade fraction', value: 0.05, ...positiveRange, max: 0.5, maxExclusive: true },
+    { key: 'radius', label: 'Radius', value: helixGeometry.radius, ...positiveRange },
+    { key: 'length', label: 'Length', value: helixGeometry.length, ...positiveRange },
+    { key: 'turns', label: 'Turns', value: helixGeometry.turns, nonzero: true, description: 'The sign sets the winding direction.' },
   ],
   'vander-pol': [
     { key: 'mu', label: 'Nonlinearity μ', value: 1 },
     { key: 'timeScale', label: 'Playback speed', value: 2.4, ...positiveRange },
     { key: 'initialX', label: 'Initial X', value: 1 },
-    { key: 'initialY', label: 'Initial Y', value: 1 },
+    { key: 'initialY', label: 'Initial velocity', value: 1 },
+    inclinationParameter,
     runawayLimitParameter,
   ],
   duffing: [
@@ -102,29 +124,24 @@ bindUI();
 const motionSelect = required<HTMLSelectElement>('#motion');
 const rendererNames: readonly RendererName[] = ['webgl', 'canvas', 'dom', 'svg'];
 let selectedRenderer: RendererName = 'webgl';
-const true3DMotions = new Set<MotionName>(['helix', 'lissajous', 'lorenz']);
-const supportsSpatialCoordinates = (name: MotionName): boolean => true3DMotions.has(name) || name === 'duffing';
 const motionOptions = Array.from(motionSelect.options).sort((a, b) => a.text.localeCompare(b.text));
 let hasExplicitMotion = false;
 
 const renderMotionOptions = (preferred?: MotionName): void => {
   motionSelect.replaceChildren();
   if (selectedRenderer === 'webgl') {
-    for (const [label, isTrue3D] of [['True 3D', true], ['Other motions', false]] as const) {
+    for (const [label, isPhaseSpace] of [['True 3D', false], ['Phase space', true]] as const) {
       const group = document.createElement('optgroup');
       group.label = label;
-      group.append(...motionOptions.filter((option) => true3DMotions.has(option.value as MotionName) === isTrue3D));
+      group.append(...motionOptions.filter((option) => (option.value === 'duffing') === isPhaseSpace));
       motionSelect.append(group);
     }
   } else {
     motionSelect.append(...motionOptions);
   }
-  motionSelect.value = preferred ?? motionSelect.options[0].value;
+  motionSelect.value = preferred ?? (selectedRenderer === 'webgl' ? 'helix' : motionSelect.options[0].value);
 };
 
-const defaultWebGLCoordinates = (): void => {
-  webglView.value = supportsSpatialCoordinates(motionSelect.value as MotionName) ? 'spatial' : 'planar';
-};
 const rendererTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[role=tab][data-renderer]'));
 const rendererPanels = rendererNames.map((name) => required<HTMLElement>(`#panel-${name}`));
 const tablist = required<HTMLElement>('[role=tablist]');
@@ -150,6 +167,7 @@ let useThemeColor = true;
 colorInput.value = themeMarkerColor();
 const sizeInput = required<HTMLInputElement>('#marker-size');
 const sizeValue = required<HTMLOutputElement>('#marker-size-value');
+const flatMarkerScaleInput = required<HTMLInputElement>('#flat-marker-scale');
 const depthStrengthInput = required<HTMLInputElement>('#depth-strength');
 const clampMarkerScaleInput = required<HTMLInputElement>('#clamp-marker-scale');
 const minMarkerScaleInput = required<HTMLInputElement>('#min-marker-scale');
@@ -193,6 +211,8 @@ const boundsInputs = {
 };
 const pauseButton = required<HTMLButtonElement>('#pause');
 const resetButton = required<HTMLButtonElement>('#reset');
+const fpsSelect = required<HTMLSelectElement>('#fps');
+let mountedFps = fpsSelect.value;
 const defaultsButton = required<HTMLButtonElement>('#defaults');
 const status = required<HTMLElement>('#status');
 const playbackNote = required<HTMLElement>('#playback-note');
@@ -208,21 +228,15 @@ const svgCircle = required<SVGCircleElement>('#svg-marker circle');
 const svgFullPath = required<SVGPathElement>('#svg-full-path');
 const svgTrailPath = required<SVGPathElement>('#svg-trail');
 
-const helixRotationOptions: readonly { value: HelixRotationDirection; label: string }[] = [
-  { value: 'counter-clockwise', label: 'Counter-clockwise' },
-  { value: 'clockwise', label: 'Clockwise' },
+const directionOptions: readonly { value: Direction; label: string }[] = [
+  { value: 'forward', label: 'Forward' },
+  { value: 'reverse', label: 'Reverse' },
 ];
-const helixFlowOptions: readonly { value: HelixFlowDirection; label: string }[] = [
-  { value: 'top-to-bottom', label: 'Top to bottom' },
-  { value: 'bottom-to-top', label: 'Bottom to top' },
-  { value: 'left-to-right', label: 'Left to right' },
-  { value: 'right-to-left', label: 'Right to left' },
-];
-let helixRotationDirection: HelixRotationDirection = helixRotationOptions[0].value;
-let helixFlowDirection: HelixFlowDirection = helixFlowOptions[0].value;
+const directions = new Map<AnalyticMotionName, Direction>();
+const directionFor = (name: AnalyticMotionName): Direction => directions.get(name) ?? 'forward';
 
-const valuesByMotion = new Map<MotionName, Record<string, number>>();
-const valuesFor = (name: MotionName): Record<string, number> => {
+const valuesByMotion = new Map<MotionName, Partial<Record<string, number>>>();
+const valuesFor = (name: MotionName): Partial<Record<string, number>> => {
   let values = valuesByMotion.get(name);
   if (!values) {
     values = Object.fromEntries(parameterDefinitions[name].map(({ key, value }) => [key, value]));
@@ -231,25 +245,33 @@ const valuesFor = (name: MotionName): Record<string, number> => {
   return values;
 };
 
-const createMotion = (name: MotionName): MotionSource<unknown> => {
+const inclinationFor = (name: InclinedMotionName): number =>
+  (valuesFor(name).inclinationDegrees ?? 0) * (Math.PI / 180);
+
+const createMotion = (name: MotionName): MotionSource => {
   const p = valuesFor(name);
+  const playback = isAnalyticMotion(name) ? { direction: directionFor(name), phase: p.phase } : undefined;
   switch (name) {
-    case 'ellipse': return createEllipseMotion({ periodSeconds: p.periodSeconds, radiusX: p.radiusX, radiusY: p.radiusY });
-    case 'rose': return createRoseMotion({ periodSeconds: p.periodSeconds });
-    case 'lissajous': return createLissajousMotion({ periodSeconds: p.periodSeconds, cyclesX: p.cyclesX, cyclesY: p.cyclesY, cyclesZ: p.cyclesZ });
-    case 'helix': return createHelixMotion({ periodSeconds: p.periodSeconds, turns: p.turns, fadeFraction: p.fadeFraction, rotationDirection: helixRotationDirection, flowDirection: helixFlowDirection });
-    case 'vander-pol': return createVanderPolMotion({ mu: p.mu, timeScale: p.timeScale, initialX: p.initialX, initialY: p.initialY, runawayLimit: p.runawayLimit });
+    case 'ellipse': return createEllipseMotion({
+      ...playback, periodSeconds: p.periodSeconds, radiusX: p.radiusX, radiusY: p.radiusY, inclination: inclinationFor(name),
+    });
+    case 'rose': return createRoseMotion({ ...playback, periodSeconds: p.periodSeconds, inclination: inclinationFor(name) });
+    case 'lissajous': return createLissajousMotion({ ...playback, periodSeconds: p.periodSeconds, cyclesX: p.cyclesX, cyclesY: p.cyclesY, cyclesZ: p.cyclesZ });
+    case 'helix': return createHelixMotion({ ...playback, periodSeconds: p.periodSeconds, radius: p.radius, length: p.length, turns: p.turns });
+    case 'vander-pol': return createVanderPolMotion({
+      mu: p.mu, timeScale: p.timeScale, initialX: p.initialX, initialY: p.initialY, inclination: inclinationFor(name), runawayLimit: p.runawayLimit,
+    });
     case 'duffing': return createDuffingMotion({ damping: p.damping, forcing: p.forcing, angularFrequency: p.angularFrequency, timeScale: p.timeScale, initialX: p.initialX, initialY: p.initialY, runawayLimit: p.runawayLimit });
     case 'lorenz': return createLorenzMotion({ sigma: p.sigma, rho: p.rho, beta: p.beta, timeScale: p.timeScale, initialX: p.initialX, initialY: p.initialY, initialZ: p.initialZ, runawayLimit: p.runawayLimit });
   }
 };
 
-let controller: Controller | undefined;
+let controller: RendererController | undefined;
 let activeFraming: Framing;
 let drawingCleared = false;
 let webglController: WebGLController | undefined;
 let manuallyPaused = false;
-let activeMotionKind: MotionSource<unknown>['kind'] = 'analytic';
+let activeMotionKind: MotionSource['kind'] = 'analytic';
 let activeMotionName: MotionName = motionSelect.value as MotionName;
 let motionBounds: Bounds;
 let staticPath: SvgStaticPath | undefined;
@@ -359,13 +381,13 @@ const readBounds = (): Bounds | undefined => {
 const readFraming = (markerScale = readMarkerScale()): Framing => {
   const bounds = readBounds();
   const fit = fitSelect.value as FrameFit;
-  const nativePeak = motionSelect.value === 'ellipse' ? 1.5 : 1;
-  const effectivePeak = Math.max(markerScale.minMarkerScale ?? 0, Math.min(
-    markerScale.maxMarkerScale ?? Infinity,
-    1 + (markerScale.depthStrength ?? 1) * (nativePeak - 1),
+  // Reserve for the largest native size cue across inclinations and camera angles.
+  const peak = markerScale === false ? 1 : Math.max(markerScale.min ?? 0, Math.min(
+    markerScale.max ?? Infinity,
+    1 + (markerScale.strength ?? 1) * 0.5,
   ));
   // Oversized markers can exceed the viewport; padding must remain finite.
-  const markerPadding = Math.min(Number.MAX_VALUE, Math.max(1.5, effectivePeak) * Number(sizeInput.value) + 3);
+  const markerPadding = Math.min(Number.MAX_VALUE, peak * Number(sizeInput.value) + 3);
   const framing: Framing = {
     fit,
     zoom: Number(zoomInput.value),
@@ -376,15 +398,17 @@ const readFraming = (markerScale = readMarkerScale()): Framing => {
   return bounds ? { ...framing, bounds } : framing;
 };
 
-const updateAvailability = (motion: Pick<MotionSource<unknown>, 'kind'>): void => {
+const updateMarkerScaleAvailability = (): void => {
+  const flat = flatMarkerScaleInput.checked;
+  depthStrengthInput.disabled = clampMarkerScaleInput.disabled = flat;
+  minMarkerScaleInput.disabled = maxMarkerScaleInput.disabled = flat || !clampMarkerScaleInput.checked;
+};
+
+const updateAvailability = (motion: Pick<MotionSource, 'kind'>): void => {
   const dom = selectedRenderer === 'dom';
   const webgl = selectedRenderer === 'webgl';
-  depthStrengthInput.disabled = ['rose', 'vander-pol'].includes(motionSelect.value);
-  minMarkerScaleInput.disabled = maxMarkerScaleInput.disabled = !clampMarkerScaleInput.checked;
+  updateMarkerScaleAvailability();
   for (const input of Object.values(boundsInputs)) input.disabled = !customBounds.checked;
-  const spatialMotion = supportsSpatialCoordinates(motionSelect.value as MotionName);
-  if (!spatialMotion) webglView.value = 'planar';
-  webglView.querySelector<HTMLOptionElement>('option[value="spatial"]')!.disabled = !spatialMotion;
   webglView.disabled = !webgl;
   webglCamera.disabled = !webgl || webglView.value !== 'spatial';
   const canOrbit = webgl && webglView.value === 'spatial';
@@ -406,10 +430,10 @@ const updateAvailability = (motion: Pick<MotionSource<unknown>, 'kind'>): void =
   paintInitialSteps.disabled = paintLimitBehavior.disabled = !webgl || !painting;
   accumulationLengthInput.disabled = !webgl || (!webglAccumulate.checked && !painting);
   webglNote.textContent = !webgl
-    ? 'Choose WebGL for 3D Lissajous, Helix, Lorenz, or Duffing phase space.'
+    ? 'Choose WebGL to view any motion in 3D.'
     : motionSelect.value === 'duffing'
       ? 'Duffing phase space: radius shows displacement, height shows velocity, and angle shows forcing phase. Retained drawing rotates with the camera. Sample limits bound retained geometry. Clear keeps time; reset restarts it.'
-      : 'Lissajous, Helix, and Lorenz offer XYZ motion. Retained drawing rotates with the camera. Sample limits bound retained geometry. Clear keeps motion time; reset restarts it. Drawing is opaque.';
+      : 'Retained drawing rotates with the 3D camera. Sample limits bound retained geometry. Clear keeps motion time; reset restarts it. Drawing is opaque.';
   if (canOrbit) webglNote.textContent += ' Drag with a mouse or one finger to orbit; arrow keys also rotate the view. Choose a camera preset to restore its angle.';
   if (painting && webgl) webglNote.textContent += paintLimitBehavior.value === 'pause'
     ? ' Ribbon paint stays until cleared; reaching its limit pauses the animation.'
@@ -421,7 +445,7 @@ const updateAvailability = (motion: Pick<MotionSource<unknown>, 'kind'>): void =
   visualNote.textContent = dom
     ? 'DOM moves your styled marker; Canvas, SVG, and WebGL provide optional trails. Full paths are available for periodic motions on Canvas and SVG.'
     : webgl
-      ? `${tailNote} Paint ribbon uses the marker radius. At sample limit either pauses motion and preserves paint or trims the oldest paint as motion continues. Marker-size scale and view depth are independent.`
+      ? `${tailNote} Paint ribbon uses the marker radius. At sample limit either pauses motion and preserves paint or trims the oldest paint as motion continues. Changing marker size does not affect depth testing.`
       : `${tailNote} Full paths ${motion.kind === 'stateful' ? 'require a periodic motion' : 'use cached geometry'}.`;
   if (painting && webgl) visualNote.textContent += ' Initial steps prefill the ribbon on start and reset. Each step advances motion by 1/120 second.';
 };
@@ -433,39 +457,50 @@ const spatialView = (): boolean => selectedRenderer === 'webgl' && webglView.val
 // The example owns camera interaction; the rendering adapter receives snapshots.
 const presetCameraForView = (): OrthographicCamera | undefined => {
   if (!spatialView()) return undefined;
-  const helix = motionSelect.value === 'helix';
-  const axisCenter = helix ? valuesFor('helix').turns / 4 : 0;
-  const extent = helix ? Math.max(1.7, axisCenter + 0.6) : 1.7;
-  if (helix) {
-    const horizontal = helixFlowDirection === 'left-to-right' || helixFlowDirection === 'right-to-left';
+  if (motionSelect.value === 'helix') {
+    const { length = helixGeometry.length, radius = helixGeometry.radius } = valuesFor('helix');
+    const axisCenter = length / 2;
+    const extent = Math.max(1.7, Math.hypot(radius, axisCenter) + 0.25);
+    const cameraScale = Math.max(1, extent / 3);
     return {
-      position: horizontal
-        ? cameraPreset === 'front' ? { x: axisCenter, y: -7, z: 0 } : { x: axisCenter + 5, y: -5, z: 4 }
-        : cameraPreset === 'front' ? { x: 0, y: 7, z: axisCenter } : { x: 5, y: 5, z: axisCenter - 4 },
-      target: horizontal ? { x: axisCenter, y: 0, z: 0 } : { x: 0, y: 0, z: axisCenter },
-      up: horizontal ? { x: 0, y: 0, z: 1 } : { x: 0, y: 0, z: -1 },
-      near: 0.1, far: 14,
+      position: cameraPreset === 'front'
+        ? { x: 0, y: 7 * cameraScale, z: axisCenter }
+        : { x: 5 * cameraScale, y: 5 * cameraScale, z: axisCenter - 4 * cameraScale },
+      target: { x: 0, y: 0, z: axisCenter },
+      up: { x: 0, y: 0, z: -1 },
+      near: 0.1, far: 14 * cameraScale,
       bounds: { minX: -extent, maxX: extent, minY: -extent, maxY: extent },
     };
   }
-  // Duffing's angular state is displayed continuously around a cylinder;
-  // Lissajous uses conventional XYZ axes. Both views use positive Y as up.
-  if (motionSelect.value === 'duffing' || motionSelect.value === 'lissajous') {
-    const viewExtent = motionSelect.value === 'duffing' ? 2.1 : 1.7;
+  if (motionSelect.value === 'lorenz') {
+    // Keep the nominal attractor centered and viewed along Y with Z up.
+    const axisCenter = 27.5;
+    const extent = 42.5;
     return {
-      position: cameraPreset === 'front' ? { x: 0, y: 0, z: 7 } : { x: 5, y: 4, z: 5 },
-      target: { x: 0, y: 0, z: 0 }, up: { x: 0, y: 1, z: 0 },
-      near: 0.1, far: 14,
-      bounds: { minX: -viewExtent, maxX: viewExtent, minY: -viewExtent, maxY: viewExtent },
+      position: cameraPreset === 'front'
+        ? { x: 0, y: -175, z: axisCenter }
+        : { x: 125, y: -125, z: axisCenter + 100 },
+      target: { x: 0, y: 0, z: axisCenter }, up: { x: 0, y: 0, z: 1 },
+      near: 2.5, far: 350,
+      bounds: { minX: -extent, maxX: extent, minY: -extent, maxY: extent },
     };
   }
+  const motion = motionSelect.value;
+  let viewExtent = motion === 'duffing' ? 2.1 : motion === 'vander-pol' ? 3.75 : motion === 'rose' ? 1.25 : 1.7;
+  if (motion === 'ellipse') {
+    const { radiusX = ellipseGeometry.radiusX, radiusY = ellipseGeometry.radiusY } = valuesFor('ellipse');
+    // The largest radius bounds every projection, even while orbiting an edge-on ellipse.
+    viewExtent = Math.max(radiusX, radiusY) * 1.25;
+    if (!readableSpan(-viewExtent, viewExtent)) throw new RangeError('The ellipse radii must fit a finite camera view.');
+  }
+  const cameraScale = Math.max(1, viewExtent / 3);
   return {
     position: cameraPreset === 'front'
-      ? { x: 0, y: -7, z: 0 }
-      : { x: 5, y: -5, z: 4 },
-    target: { x: 0, y: 0, z: 0 }, up: { x: 0, y: 0, z: 1 },
-    near: 0.1, far: 14,
-    bounds: { minX: -extent, maxX: extent, minY: -extent, maxY: extent },
+      ? { x: 0, y: 0, z: 7 * cameraScale }
+      : { x: 5 * cameraScale, y: 4 * cameraScale, z: 5 * cameraScale },
+    target: { x: 0, y: 0, z: 0 }, up: { x: 0, y: 1, z: 0 },
+    near: 0.1, far: 14 * cameraScale,
+    bounds: { minX: -viewExtent, maxX: viewExtent, minY: -viewExtent, maxY: viewExtent },
   };
 };
 
@@ -474,14 +509,18 @@ const cameraForView = (): OrthographicCamera | undefined => {
   if (!preset || !draggedCamera) return preset;
   const target = preset.target!;
   const previousTarget = draggedCamera.target!;
+  const { x, y, z } = draggedCamera.position;
+  const offset = { x: x - previousTarget.x, y: y - previousTarget.y, z: z - previousTarget.z };
+  const distance = Math.hypot(preset.position.x - target.x, preset.position.y - target.y, preset.position.z - target.z);
+  const scale = distance / Math.hypot(offset.x, offset.y, offset.z);
   return {
     ...preset,
     // Equation changes can move the helix's center; retain the viewing angle
     // around its new target and use the new motion's camera bounds.
     position: {
-      x: target.x + draggedCamera.position.x - previousTarget.x,
-      y: target.y + draggedCamera.position.y - previousTarget.y,
-      z: target.z + draggedCamera.position.z - previousTarget.z,
+      x: target.x + offset.x * scale,
+      y: target.y + offset.y * scale,
+      z: target.z + offset.z * scale,
     },
   };
 };
@@ -507,14 +546,14 @@ const readWebGLMarker = (): WebGLMarkerOptions => {
   };
 };
 
-const writeWebGLReadout = (frame: WebGLFrame<unknown>): void => {
+const writeWebGLReadout = (frame: WebGLFrame): void => {
   drawingCleared = false;
   webglTime.value = frame.elapsedSeconds.toFixed(3);
-  webglSizeScale.value = (frame.pose.depth ?? 1).toFixed(2);
-  webglDepth.value = frame.position.visibilityDepth.toFixed(3);
+  webglSizeScale.value = (frame.pose.scale ?? 1).toFixed(2);
+  webglDepth.value = frame.screen.visibilityDepth.toFixed(3);
 };
 
-let initialWebGLRender: { marker: WebGLMarkerOptions; frame?: WebGLFrame<unknown> } | undefined;
+let initialWebGLRender: { marker: WebGLMarkerOptions; frame?: WebGLFrame } | undefined;
 const renderInitialWebGLFrame = <Result>(draw: () => Result): Result => {
   // Prefill runs synchronously. Read the brush once and publish only the final frame.
   initialWebGLRender = { marker: readWebGLMarker() };
@@ -577,9 +616,12 @@ const readPaintInitialSteps = (): number => {
 };
 
 const readMarkerScale = (): MarkerScaleOptions => {
+  if (flatMarkerScaleInput.checked) {
+    for (const input of [depthStrengthInput, minMarkerScaleInput, maxMarkerScaleInput]) clearFieldError(input);
+    return false;
+  }
   const read = (input: HTMLInputElement, label: string): number => {
     const value = input.valueAsNumber;
-    // Disabled strength is still persisted and validated for the next motion.
     if (input.value.trim() === '' || !input.checkValidity() || !Number.isFinite(value) || value < 0) {
       const message = `${label} must be finite and nonnegative. The current animation is unchanged.`;
       setFieldError(input, message);
@@ -588,21 +630,21 @@ const readMarkerScale = (): MarkerScaleOptions => {
     clearFieldError(input);
     return value;
   };
-  const depthStrength = read(depthStrengthInput, 'Depth strength');
+  const strength = read(depthStrengthInput, 'Depth strength');
   if (!clampMarkerScaleInput.checked) {
     clearFieldError(minMarkerScaleInput);
     clearFieldError(maxMarkerScaleInput);
-    return { depthStrength };
+    return { strength };
   }
-  const minMarkerScale = read(minMarkerScaleInput, 'Minimum marker scale');
-  const maxMarkerScale = read(maxMarkerScaleInput, 'Maximum marker scale');
-  if (minMarkerScale > maxMarkerScale) {
+  const min = read(minMarkerScaleInput, 'Minimum marker scale');
+  const max = read(maxMarkerScaleInput, 'Maximum marker scale');
+  if (min > max) {
     const message = 'Minimum marker scale must not exceed maximum marker scale. The current animation is unchanged.';
     setFieldError(minMarkerScaleInput, message);
     setFieldError(maxMarkerScaleInput, message);
     throw new RangeError(message);
   }
-  return { depthStrength, minMarkerScale, maxMarkerScale };
+  return { strength, min, max };
 };
 
 // A failed edit that was rolled back no longer needs an error once a
@@ -660,6 +702,10 @@ const mount = (): boolean => {
     if (!readableSpan(sourceBounds.minX, sourceBounds.maxX) || !readableSpan(sourceBounds.minY, sourceBounds.maxY)) {
       throw new RangeError('The motion bounds must fit a finite view.');
     }
+    const camera = cameraForView();
+    if (camera) validateOrthographicCamera(camera);
+    const fps = fpsSelect.value === '' ? undefined : Number(fpsSelect.value);
+    const playback = { framing, markerScale, autoplay: !manuallyPaused, fps };
     const hasTrail = usesTrail();
     const maxSamples = hasTrail ? readTrailLimit() : 128;
     const retainsSamples = selectedRenderer === 'webgl' && (webglAccumulate.checked || webglPaint.checked);
@@ -676,7 +722,7 @@ const mount = (): boolean => {
     motionBounds = motion.bounds;
     activeStage(renderer);
     updateAvailability(motion);
-    setBoundsInputs(cameraForView()?.bounds ?? motion.bounds);
+    setBoundsInputs(camera?.bounds ?? motion.bounds);
     mountedPaintLimitBehavior = paintLimitBehavior.value;
     applyMarkerStyle();
     activeFraming = framing;
@@ -685,23 +731,23 @@ const mount = (): boolean => {
       // Read the current color on redraw so a theme change keeps the trail and motion.
       const marker = { get color() { return colorInput.value; }, radius: Number(sizeInput.value) };
       const trail = trailInput.checked && !trailInput.disabled
-        ? createCanvasTrail<unknown>({ maxSamples, get color() { return `${marker.color}aa`; }, width: 2 }) : undefined;
+        ? createCanvasTrail<MotionSample>({ maxSamples, get color() { return `${marker.color}aa`; }, width: 2 }) : undefined;
       const path = pathInput.checked && !pathInput.disabled && motion.kind === 'analytic'
         ? createCanvasPath(motion, { get color() { return `${marker.color}66`; }, width: 1 }) : undefined;
       clearTrail = trail?.clear;
       controller = animateCanvas(canvas, motion, {
-        framing, markerScale, autoplay: !manuallyPaused,
+        ...playback,
         marker,
-        ...(trail || path ? { render(context, frame) {
-          path?.(context, frame);
-          trail?.(context, frame);
-          renderCanvasMarker(context, frame, marker);
+        ...(trail || path ? { render(frame, context) {
+          path?.(frame, context);
+          trail?.(frame, context);
+          renderCanvasMarker(frame, context, marker);
         } } : {}),
       });
     } else if (renderer === 'webgl') {
       webglController = renderInitialWebGLFrame(() => animateWebGL(webglCanvas, motion, {
-        framing, markerScale, autoplay: !manuallyPaused, lighting: spatialView() && webglLighting.checked,
-        camera: cameraForView(), accumulate: webglAccumulate.checked ? { maxSamples: accumulationMaxSamples } : false,
+        ...playback, lighting: spatialView() && webglLighting.checked,
+        camera, accumulate: webglAccumulate.checked ? { maxSamples: accumulationMaxSamples } : false,
         trail: webglTrail.checked ? { maxSamples, width: 2 } : false,
         paint,
         onPaintLimit() {
@@ -711,20 +757,13 @@ const mount = (): boolean => {
             updateStatus();
           }
         },
-        position(frame): Point3D {
-          if (!spatialView()) return { x: frame.pose.x, y: frame.pose.y, z: frame.pose.z ?? 0 };
-          if (motionName === 'duffing') {
-            const { x, y, forcingPhaseRadians } = frame.state as DuffingState;
-            // A positive, bounded radius avoids folding displacement through
-            // the cylinder axis; circular phase has no wrap discontinuity.
-            const radius = 1.2 + 0.8 * Math.tanh(x / 3);
-            return { x: radius * Math.cos(forcingPhaseRadians), y: y / 3, z: radius * Math.sin(forcingPhaseRadians) };
-          }
-          // Lissajous, Helix, and Lorenz preserve XYZ coordinates in state.
-          const { x, y, z } = frame.state as Point3D;
-          return motionName === 'lorenz'
-            ? { x: x / 25, y: y / 25, z: (z - 27.5) / 25 }
-            : { x, y, z };
+        position: motionName !== 'duffing' ? undefined : (frame): Point3D => {
+          if (!spatialView()) return { x: frame.pose.x, y: frame.pose.y, z: 0 };
+          const { x, y, forcingPhaseRadians } = frame.sample as DuffingSample;
+          // A positive, bounded radius avoids folding displacement through
+          // the cylinder axis; circular phase has no wrap discontinuity.
+          const radius = 1.2 + 0.8 * Math.tanh(x / 3);
+          return { x: radius * Math.cos(forcingPhaseRadians), y: y / 3, z: radius * Math.sin(forcingPhaseRadians) };
         },
         marker(frame) {
           if (initialWebGLRender) {
@@ -737,16 +776,16 @@ const mount = (): boolean => {
       }));
       controller = webglController;
     } else if (renderer === 'dom') {
-      controller = animateDom({ viewport: domViewport, marker: domMarker }, motion, { framing, markerScale, autoplay: !manuallyPaused });
+      controller = animateDom({ viewport: domViewport, marker: domMarker }, motion, playback);
     } else {
       staticPath = pathInput.checked && !pathInput.disabled && motion.kind === 'analytic'
         ? createSvgStaticPath({ viewport: svgViewport, path: svgFullPath, motion, framing }) : undefined;
       const trail = trailInput.checked && !trailInput.disabled
-        ? createSvgTrail<unknown>({ viewport: svgViewport, path: svgTrailPath, maxSamples }) : undefined;
+        ? createSvgTrail<MotionSample>({ viewport: svgViewport, path: svgTrailPath, maxSamples }) : undefined;
       clearTrail = trail?.clear;
       disposeTrail = trail?.dispose;
       controller = animateSvg({ viewport: svgViewport, marker: svgMarker }, motion, {
-        framing, markerScale, autoplay: !manuallyPaused,
+        ...playback,
         ...(trail ? { render(frame, targets) {
           trail.render(frame);
           renderSvgMarker(frame, targets);
@@ -754,6 +793,7 @@ const mount = (): boolean => {
       });
     }
     activeMotionName = motionName;
+    mountedFps = fpsSelect.value;
     if (hasTrail) mountedTrailLength = trailLengthInput.value;
     else {
       trailLengthInput.value = mountedTrailLength;
@@ -814,67 +854,47 @@ const mountParameterChange = (
   return false;
 };
 
-const appendChoiceParameter = <Value extends string>(
-  key: string, text: string, options: readonly { value: Value; label: string }[],
-  value: Value, update: (value: Value) => void,
-): void => {
-  const label = document.createElement('label');
-  label.textContent = text;
-  const select = document.createElement('select');
-  select.id = `helix-${key}`;
-  select.dataset.parameter = key;
-  for (const option of options) select.add(new Option(option.label, option.value));
-  select.value = value;
-  select.addEventListener('change', () => {
-    const option = options.find((candidate) => candidate.value === select.value);
-    if (!option) return;
-    if (mountParameterChange(select, () => update(option.value), () => {
-      update(value);
-      select.value = value;
-    })) value = option.value;
-  });
-  label.append(select);
-  parameterControls.append(label);
-};
-
 const renderParameterControls = (): void => {
   parameterControls.replaceChildren();
   const name = motionSelect.value as MotionName;
   const values = valuesFor(name);
-  for (const definition of parameterDefinitions[name]) {
+  const definitions = isAnalyticMotion(name) ? [...parameterDefinitions[name], phaseParameter] : parameterDefinitions[name];
+  for (const definition of definitions) {
     const label = document.createElement('label');
     label.textContent = definition.label;
     const input = document.createElement('input');
     input.type = 'number';
     input.id = `parameter-${definition.key}`;
-    input.required = true;
+    input.required = definition.value !== undefined;
     if (definition.description) input.title = definition.description;
     input.step = String(definition.step ?? 'any');
     if (definition.min !== undefined) input.min = String(definition.min);
     if (definition.max !== undefined) input.max = String(definition.max);
-    input.value = String(values[definition.key]);
+    input.value = String(values[definition.key] ?? '');
     input.dataset.parameter = definition.key;
     input.addEventListener('input', () => clearFieldError(input));
     input.addEventListener('change', () => {
-      const candidate = input.valueAsNumber;
-      const belowMinimum = definition.min !== undefined && (definition.minExclusive ? candidate <= definition.min : candidate < definition.min);
-      const aboveMaximum = definition.max !== undefined && (definition.maxExclusive ? candidate >= definition.max : candidate > definition.max);
-      if (!input.checkValidity() || !Number.isFinite(candidate) || belowMinimum || aboveMaximum) {
-        input.value = String(values[definition.key]);
+      const previousValue = values[definition.key];
+      const candidate = !input.required && input.value === '' ? undefined : input.valueAsNumber;
+      const belowMinimum = candidate !== undefined && definition.min !== undefined
+        && (definition.minExclusive ? candidate <= definition.min : candidate < definition.min);
+      const aboveMaximum = candidate !== undefined && definition.max !== undefined && candidate > definition.max;
+      if (!input.checkValidity() || (candidate !== undefined && !Number.isFinite(candidate))
+        || belowMinimum || aboveMaximum || (definition.nonzero && candidate === 0)) {
+        input.value = String(previousValue ?? '');
         const bounds = [
           definition.min === undefined ? undefined : `${definition.minExclusive ? 'greater than' : 'at least'} ${definition.min}`,
-          definition.max === undefined ? undefined : `${definition.maxExclusive ? 'less than' : 'at most'} ${definition.max}`,
+          definition.max === undefined ? undefined : `at most ${definition.max}`,
         ].filter(Boolean);
         const requirement = bounds.length ? ` ${bounds.join(' and ')}` : '';
-        const type = definition.step === 1 ? 'a whole number' : 'a finite number';
+        const type = definition.step === 1 ? 'a whole number' : definition.nonzero ? 'a finite nonzero number' : 'a finite number';
         status.textContent = `${definition.label} is outside its allowed range. Enter ${type}${requirement}.`;
         rejectChange(input, status.textContent);
         return;
       }
-      const previousValue = values[definition.key];
       mountParameterChange(input, () => { values[definition.key] = candidate; }, () => {
         values[definition.key] = previousValue;
-        input.value = String(previousValue);
+        input.value = String(previousValue ?? '');
       });
     });
     label.append(input);
@@ -883,22 +903,34 @@ const renderParameterControls = (): void => {
     row.append(label);
     parameterControls.append(row);
   }
-  if (name === 'helix') {
-    appendChoiceParameter('rotationDirection', 'Rotation direction', helixRotationOptions, helixRotationDirection, (value) => {
-      helixRotationDirection = value;
+  if (isAnalyticMotion(name)) {
+    const label = document.createElement('label');
+    label.textContent = 'Direction';
+    const select = document.createElement('select');
+    select.id = 'parameter-direction';
+    select.dataset.parameter = 'direction';
+    for (const option of directionOptions) select.add(new Option(option.label, option.value));
+    select.value = directionFor(name);
+    const phase = required<HTMLInputElement>('#parameter-phase');
+    const updatePlaceholder = (): void => { phase.placeholder = directionFor(name) === 'reverse' ? '1' : '0'; };
+    updatePlaceholder();
+    select.addEventListener('change', () => {
+      const previousDirection = directionFor(name);
+      const option = directionOptions.find((candidate) => candidate.value === select.value);
+      if (!option) return;
+      if (mountParameterChange(select, () => { directions.set(name, option.value); }, () => {
+        directions.set(name, previousDirection);
+        select.value = previousDirection;
+      })) updatePlaceholder();
     });
-    appendChoiceParameter('flowDirection', 'Flow direction', helixFlowOptions, helixFlowDirection, (value) => {
-      helixFlowDirection = value;
-      // Axis orientation changes the camera up vector; restore the chosen preset.
-      draggedCamera = undefined;
-      webglCamera.value = cameraPreset;
-    });
+    label.append(select);
+    parameterControls.append(label);
   }
 };
 
-for (const control of [depthStrengthInput, clampMarkerScaleInput, minMarkerScaleInput, maxMarkerScaleInput]) {
+for (const control of [flatMarkerScaleInput, depthStrengthInput, clampMarkerScaleInput, minMarkerScaleInput, maxMarkerScaleInput]) {
   control.addEventListener('change', () => {
-    minMarkerScaleInput.disabled = maxMarkerScaleInput.disabled = !clampMarkerScaleInput.checked;
+    updateMarkerScaleAvailability();
     try {
       const markerScale = readMarkerScale();
       const framing = readFraming(markerScale);
@@ -916,7 +948,7 @@ motionSelect.addEventListener('change', () => {
   const previousCamera = draggedCamera;
   const previousCameraChoice = webglCamera.value;
   const hadCustomBounds = customBounds.checked;
-  if (selectedRenderer === 'webgl') defaultWebGLCoordinates();
+  if (selectedRenderer === 'webgl') webglView.value = 'spatial';
   draggedCamera = undefined;
   webglCamera.value = cameraPreset;
   customBounds.checked = false;
@@ -949,7 +981,7 @@ const selectRenderer = (renderer: RendererName): void => {
     webglCamera.value = cameraPreset;
     renderParameterControls();
   }
-  if (renderer === 'webgl') defaultWebGLCoordinates();
+  if (renderer === 'webgl') webglView.value = 'spatial';
   if (!mount() && required<HTMLElement>(`#panel-${renderer}`).hidden) {
     // Validation failed before the panel switch. Keep selection and controls
     // coherent even if the current renderer could not create a controller.
@@ -1069,18 +1101,32 @@ webglLighting.addEventListener('change', () => {
 });
 for (const control of [webglView, webglCamera]) control.addEventListener('change', () => {
   if (!webglController) return;
+  const previousCameraPreset = cameraPreset;
+  const previousDraggedCamera = draggedCamera;
+  if (control === webglCamera) {
+    cameraPreset = webglCamera.value as 'front' | 'oblique';
+    draggedCamera = undefined;
+  }
+  let camera: OrthographicCamera | undefined;
+  try {
+    camera = cameraForView();
+    if (camera) validateOrthographicCamera(camera);
+  } catch (error) {
+    cameraPreset = previousCameraPreset;
+    draggedCamera = previousDraggedCamera;
+    webglCamera.value = draggedCamera ? 'custom' : cameraPreset;
+    webglView.value = webglCanvas.hasAttribute('data-orbit-enabled') ? 'spatial' : 'planar';
+    status.textContent = errorMessage(error);
+    rejectChange(control, errorMessage(error));
+    return;
+  }
   try {
     endCameraDrag();
-    if (control === webglCamera) {
-      cameraPreset = webglCamera.value as 'front' | 'oblique';
-      draggedCamera = undefined;
-    }
     const hadCustomBounds = customBounds.checked;
     customBounds.checked = false;
     for (const input of Object.values(boundsInputs)) input.disabled = true;
     // Coordinate views change the position mapping; camera presets reproject trails.
     if (control === webglView) webglController.clear();
-    const camera = cameraForView();
     setBoundsInputs(camera?.bounds ?? motionBounds);
     webglCamera.disabled = !spatialView();
     updateAvailability(createMotion(motionSelect.value as MotionName));
@@ -1161,10 +1207,17 @@ resetButton.addEventListener('click', () => {
   updatePlayback();
   updateStatus();
 });
+fpsSelect.addEventListener('change', () => {
+  if (mount()) clearFieldError(fpsSelect);
+  else {
+    fpsSelect.value = mountedFps;
+    rejectChange(fpsSelect, `Frame rate change rejected. ${status.textContent}`);
+  }
+});
 defaultsButton.addEventListener('click', () => {
   valuesByMotion.clear();
-  helixRotationDirection = helixRotationOptions[0].value;
-  helixFlowDirection = helixFlowOptions[0].value;
+  directions.clear();
+  fpsSelect.value = '';
   manuallyPaused = false;
   selectedRenderer = 'webgl';
   hasExplicitMotion = false;
@@ -1177,6 +1230,7 @@ defaultsButton.addEventListener('click', () => {
   useThemeColor = true;
   colorInput.value = themeMarkerColor();
   sizeInput.value = '9';
+  flatMarkerScaleInput.checked = false;
   depthStrengthInput.value = '1';
   clampMarkerScaleInput.checked = false;
   minMarkerScaleInput.value = '0.25';
@@ -1184,7 +1238,7 @@ defaultsButton.addEventListener('click', () => {
   trailInput.checked = false;
   trailLengthInput.value = mountedTrailLength = '128';
   pathInput.checked = false;
-  defaultWebGLCoordinates();
+  webglView.value = 'spatial';
   webglCamera.value = 'oblique';
   cameraPreset = 'oblique';
   draggedCamera = undefined;
@@ -1205,12 +1259,13 @@ defaultsButton.addEventListener('click', () => {
   mount();
   defaultsButton.focus({ preventScroll: true });
 });
-window.addEventListener('beforeunload', disposeCurrent, { once: true });
+window.addEventListener('pagehide', event => {
+  if (!event.persisted) disposeCurrent();
+});
 window.addEventListener('blur', endCameraDrag);
 
 for (const input of Object.values(boundsInputs)) input.disabled = true;
 updateOutputs();
 renderMotionOptions();
-defaultWebGLCoordinates();
 renderParameterControls();
 mount();

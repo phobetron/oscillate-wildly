@@ -1,4 +1,5 @@
-import type { Bounds, MotionSample, StatefulMotionSource } from '../core';
+import type { Bounds, MotionSample, StatefulMotion } from '../core';
+import { model, type Model } from './model';
 
 export interface NumericalOptions {
   /** Model-time units advanced for each real second passed to `step`. */
@@ -24,16 +25,17 @@ export const midpoint = <State extends readonly number[]>(
   return state.map((value, index) => value + slopeAtHalfway[index] * seconds) as unknown as State;
 };
 
-export const createStatefulMotion = <State extends readonly number[], Snapshot>(options: {
+export const createStatefulMotion = <State extends readonly number[], Sample extends MotionSample>(options: {
+  readonly name: Model;
   readonly bounds: Bounds;
   readonly initialState: State;
   readonly initialTimeSeconds?: number;
   readonly derivative: Derivative<State>;
-  readonly snapshot: (state: State, timeSeconds: number) => MotionSample<Snapshot>;
+  readonly snapshot: (state: State, timeSeconds: number) => Sample;
   /** Model-time units to advance for each real second passed to `step`. */
   readonly timeScale?: number;
   readonly runawayLimit?: number;
-}): StatefulMotionSource<Snapshot> => {
+}): StatefulMotion<Sample> & { [model]: Model } => {
   const initialState = [...options.initialState] as unknown as State;
   const initialTimeSeconds = options.initialTimeSeconds ?? 0;
   const timeScale = options.timeScale ?? 1;
@@ -51,6 +53,7 @@ export const createStatefulMotion = <State extends readonly number[], Snapshot>(
 
   return {
     kind: 'stateful',
+    [model]: options.name,
     bounds: options.bounds,
     step(realSeconds: number): void {
       if (!Number.isFinite(realSeconds) || realSeconds < 0) {
@@ -67,7 +70,7 @@ export const createStatefulMotion = <State extends readonly number[], Snapshot>(
       state = nextState;
       timeSeconds = nextTimeSeconds;
     },
-    snapshot: (): MotionSample<Snapshot> => options.snapshot(state, timeSeconds),
+    snapshot: (): Sample => options.snapshot(state, timeSeconds),
     reset,
   };
 };

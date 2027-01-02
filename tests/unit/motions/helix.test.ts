@@ -1,109 +1,79 @@
 import { expect, test } from '@rstest/core';
-import { createHelixMotion, type HelixFlowDirection, type HelixRotationDirection } from '../../../src/motions';
+import { createHelixMotion } from '../../../src/motions';
 import { projectOrthographic, type OrthographicCamera } from '../../../src/core';
+import { toPose } from '../../../src/runtime';
 
-const helixFlows: readonly HelixFlowDirection[] = ['top-to-bottom', 'bottom-to-top', 'left-to-right', 'right-to-left'];
-const helixRotations: readonly HelixRotationDirection[] = ['counter-clockwise', 'clockwise'];
-
-test('helix makes four turns in 12 seconds and fades through its loop boundary', () => {
+test('helix makes four revolutions about +Z over 12 seconds and exposes both endpoints', () => {
   const helix = createHelixMotion();
   const quarter = helix.sample(3);
 
   expect(helix.periodSeconds).toBe(12);
-  expect(helix.sample(0)).toMatchObject({ state: { x: 1, y: 0, z: 0 }, pose: { x: 1, y: 0, depth: 0.625, opacity: 0 } });
-  expect(quarter.state.x).toBeCloseTo(1);
-  expect(quarter.state.y).toBeCloseTo(0);
-  expect(quarter.state.z).toBeCloseTo(0.5);
-  expect(quarter.pose.y).toBeCloseTo(0.5);
-  expect(quarter.pose.depth).toBeCloseTo(0.625);
-  expect(quarter.pose.opacity).toBe(1);
-  expect(helix.sample(0.3).pose.opacity).toBeCloseTo(0.5);
-  expect(helix.sample(11.7).pose.opacity).toBeCloseTo(0.5);
+  expect(helix.bounds).toEqual({ minX: -1, maxX: 1, minY: 0, maxY: 2 });
+  expect(helix.sample(0)).toEqual({ x: 1, y: 0, z: 0, phase: 0, angleRadians: 0, pathSegment: 0 });
+  expect(quarter.x).toBeCloseTo(1);
+  expect(quarter.y).toBeCloseTo(0);
+  expect(quarter.z).toBe(0.5);
+  expect(quarter.angleRadians).toBe(2 * Math.PI);
+  expect(helix.at(1)).toMatchObject({ phase: 1, z: 2, angleRadians: 8 * Math.PI });
+  expect(helix.at(1).pathSegment).toBeUndefined();
   expect(helix.sample(12)).toEqual({ ...helix.sample(0), pathSegment: 1 });
 });
 
-test.each([
-  { name: 'negative time', seconds: -1 },
-  { name: 'initial sample', seconds: 0 },
-  { name: 'fade-in', seconds: 0.3 },
-  { name: 'steady loop', seconds: 3 },
-  { name: 'fade-out', seconds: 11.999 },
-  { name: 'loop boundary', seconds: 12 },
-])('default directions match explicit directions at $name', ({ seconds }) => {
-  const defaults = createHelixMotion();
-  const explicit = createHelixMotion({ rotationDirection: 'counter-clockwise', flowDirection: 'top-to-bottom' });
+test('helix planar presentation uses axial travel and bounded size', () => {
+  const helix = createHelixMotion();
+  const poseAt = (seconds: number) => toPose(helix, helix.sample(seconds));
+  expect(poseAt(0)).toEqual({ x: 1, y: 0, scale: 0.625 });
+  expect(poseAt(3).y).toBeCloseTo(0.5);
+  expect(poseAt(3).scale).toBeCloseTo(0.625);
+  expect(poseAt(12)).toEqual(poseAt(0));
 
-  expect(defaults.sample(seconds)).toEqual(explicit.sample(seconds));
+  const camera: OrthographicCamera = {
+    target: { x: 0, y: 0, z: 1 },
+    position: { x: 0, y: 7, z: 1 },
+    up: { x: 0, y: 0, z: -1 },
+    bounds: { minX: -2, maxX: 2, minY: -2, maxY: 2 },
+  };
+  const viewport = { width: 200, height: 200 };
+  const framing = { fit: 'contain', padding: 0 } as const;
+  const early = projectOrthographic(helix.sample(0.3), viewport, camera, framing);
+  const later = projectOrthographic(helix.sample(3.3), viewport, camera, framing);
+  expect(later.y - early.y).toBeCloseTo(25, 12);
+  expect(poseAt(3.3).y - poseAt(0.3).y).toBeCloseTo((later.y - early.y) / 50, 12);
 });
 
-test.each(helixFlows.flatMap((flowDirection) => helixRotations.map((rotationDirection) => ({ flowDirection, rotationDirection }))))(
-  '$flowDirection flow is independent of $rotationDirection rotation', ({ flowDirection, rotationDirection }) => {
-    const horizontal = flowDirection === 'left-to-right' || flowDirection === 'right-to-left';
-    const reverse = flowDirection === 'bottom-to-top' || flowDirection === 'right-to-left';
-    const forward = createHelixMotion({ flowDirection });
-    const motion = createHelixMotion({ flowDirection, rotationDirection });
-    expect(motion.bounds).toEqual(horizontal
-      ? { minX: 0, maxX: 2, minY: -1, maxY: 1 }
-      : { minX: -1, maxX: 1, minY: 0, maxY: 2 });
-    const first = motion.sample(0).state;
-    const quarter = motion.sample(0.75).state;
-    // Signed radial cross product verifies the sense of rotation about the axis.
-    const orientation = horizontal
-      ? first.y * quarter.z - first.z * quarter.y
-      : first.x * quarter.y - first.y * quarter.x;
-    expect(orientation).toBeCloseTo(rotationDirection === 'clockwise' ? -1 : 1, 12);
-    const early = motion.sample(0.3).state;
-    const later = motion.sample(3.3).state;
-    expect((horizontal ? later.x - early.x : later.z - early.z)).toBeCloseTo(reverse ? -0.5 : 0.5, 12);
-    // Include radial quadrants, both fades, and a sample immediately before wrap.
-    for (const time of [0, 0.3, 0.75, 1.5, 2.25, 3.3, 11.7, 11.999]) {
-      const sample = motion.sample(time);
-      const native = forward.sample(time);
-      expect(sample.pose.x).toBe(native.pose.x);
-      expect(sample.pose.y).toBe(native.pose.y);
-      expect(sample.pose.opacity).toBe(native.pose.opacity);
-      expect(sample.pathSegment).toBe(native.pathSegment);
-      expect(sample.pose.x).toBeGreaterThanOrEqual(motion.bounds.minX);
-      expect(sample.pose.x).toBeLessThanOrEqual(motion.bounds.maxX);
-      expect(sample.pose.y).toBeGreaterThanOrEqual(motion.bounds.minY);
-      expect(sample.pose.y).toBeLessThanOrEqual(motion.bounds.maxY);
-      expect(Math.hypot(sample.state.y, horizontal ? sample.state.z : sample.state.x)).toBeCloseTo(1, 12);
-      if (rotationDirection === 'clockwise') expect(sample.pose.depth! + native.pose.depth!).toBeCloseTo(1.25, 12);
-      else expect(sample.pose.depth).toBe(native.pose.depth);
-    }
-    const beforeWrap = motion.sample(11.999);
-    const afterWrap = motion.sample(12.001);
-    expect(beforeWrap.pathSegment).toBe(0);
-    expect(afterWrap.pathSegment).toBe(1);
-    expect(Math.abs((horizontal ? afterWrap.pose.x - beforeWrap.pose.x : afterWrap.pose.y - beforeWrap.pose.y))).toBeGreaterThan(1.9);
-  });
-
-test.each(helixFlows)('%s flow agrees with the planar pose and Front camera', (flowDirection) => {
-  const horizontal = flowDirection === 'left-to-right' || flowDirection === 'right-to-left';
-  const motion = createHelixMotion({ flowDirection });
-  const camera: OrthographicCamera = horizontal
-    ? { target: { x: 1, y: 0, z: 0 }, position: { x: 1, y: -7, z: 0 }, up: { x: 0, y: 0, z: 1 }, bounds: { minX: -2, maxX: 2, minY: -2, maxY: 2 } }
-    : { target: { x: 0, y: 0, z: 1 }, position: { x: 0, y: 7, z: 1 }, up: { x: 0, y: 0, z: -1 }, bounds: { minX: -2, maxX: 2, minY: -2, maxY: 2 } };
-  const early = motion.sample(0.3);
-  const later = motion.sample(3.3);
-  const a = projectOrthographic(early.state, { width: 200, height: 200 }, camera, { fit: 'contain', padding: 0 });
-  const b = projectOrthographic(later.state, { width: 200, height: 200 }, camera, { fit: 'contain', padding: 0 });
-  const delta = horizontal ? b.x - a.x : b.y - a.y;
-  expect(delta).toBeCloseTo(flowDirection === 'bottom-to-top' || flowDirection === 'right-to-left' ? -25 : 25, 12);
-  expect((horizontal ? later.pose.x - early.pose.x : later.pose.y - early.pose.y)).toBeCloseTo(delta / 50, 12);
+test.each([1, -1])('helix radius and length stay independent of %s turn', (turns) => {
+  const radius = 3;
+  const length = 7;
+  const helix = createHelixMotion({ turns, radius, length });
+  const quarter = helix.at(0.25);
+  expect(quarter.x).toBeCloseTo(0, 12);
+  expect(quarter.y).toBe(turns * radius);
+  expect(quarter.z).toBe(1.75);
+  expect(helix.at(1).z).toBe(length);
+  expect(helix.bounds).toEqual({ minX: -radius, maxX: radius, minY: 0, maxY: length });
+  expect(createHelixMotion({ turns }).at(1).z).toBe(2);
 });
 
-test.each([
-  { name: 'empty string', value: '' },
-  { name: 'unsupported name', value: 'left' },
-  { name: 'wrong casing', value: 'CLOCKWISE' },
-  { name: 'number', value: 1 },
-  { name: 'boolean', value: false },
-])('rejects $name as a direction', ({ value }) => {
-  expect(() => createHelixMotion({ rotationDirection: value as HelixRotationDirection })).toThrow(/rotationDirection/);
-  expect(() => createHelixMotion({ flowDirection: value as HelixFlowDirection })).toThrow(/flowDirection/);
+test('helix negative turns affect winding while reverse playback affects progress', () => {
+  const reverse = createHelixMotion({ turns: -0.5, direction: 'reverse' });
+  expect(reverse.at(1).x).toBeCloseTo(-1);
+  expect(reverse.sample(0)).toEqual({ ...reverse.at(1), pathSegment: 0 });
+  expect(reverse.sample(6)).toEqual({ ...reverse.at(0.5), pathSegment: 0 });
+  expect(reverse.sample(12)).toEqual({ ...reverse.at(1), pathSegment: -1 });
+  expect(reverse.sample(-0.25).pathSegment).toBe(1);
+  expect(reverse.sample(11.999).z).toBeLessThan(0.001);
+  expect(reverse.sample(12.001).z).toBeGreaterThan(1.999);
 });
 
+test('helix validates geometry options', () => {
+  for (const value of [0, -1, NaN, Infinity]) {
+    expect(() => createHelixMotion({ radius: value })).toThrow(/radius/);
+    expect(() => createHelixMotion({ length: value })).toThrow(/length/);
+  }
+  for (const turns of [0, -0, NaN, -Infinity, Infinity, Number.MAX_VALUE]) {
+    expect(() => createHelixMotion({ turns })).toThrow(/turns/);
+  }
+});
 
 test('helix assigns loop identity at positive and negative boundaries', () => {
   const helix = createHelixMotion({ periodSeconds: 2 });
@@ -114,7 +84,30 @@ test('helix assigns loop identity at positive and negative boundaries', () => {
   expect(helix.sample(8.001).pathSegment).toBe(4);
   expect(helix.sample(-0.001).pathSegment).toBe(-1);
   expect(helix.sample(-2).pathSegment).toBe(-1);
-  expect(helix.sample(2).pose).toEqual(helix.sample(0).pose);
+  expect(helix.sample(2)).toEqual({ ...helix.sample(0), pathSegment: 1 });
+});
+
+test('helix path identity changes with phase-offset wraps', () => {
+  const forward = createHelixMotion({ periodSeconds: 8, phase: 0.75 });
+  expect(forward.sample(1.99).pathSegment).toBe(0);
+  expect(forward.sample(2)).toEqual({ ...forward.at(0), pathSegment: 1 });
+  expect(forward.sample(-6.01).pathSegment).toBe(-1);
+  expect(forward.sample(-6)).toEqual({ ...forward.at(0), pathSegment: 0 });
+  const reverse = createHelixMotion({ periodSeconds: 8, phase: 0.25, direction: 'reverse' });
+  expect(reverse.sample(1.99).pathSegment).toBe(0);
+  expect(reverse.sample(2)).toEqual({ ...reverse.at(1), pathSegment: -1 });
+  expect(reverse.sample(-6.01).pathSegment).toBe(1);
+  expect(reverse.sample(-6)).toEqual({ ...reverse.at(1), pathSegment: 0 });
+});
+
+test('helix breaks its path just after starting from the opposite endpoint', () => {
+  const forward = createHelixMotion({ periodSeconds: 8, phase: 1 });
+  expect(forward.sample(0)).toEqual({ ...forward.at(1), pathSegment: 0 });
+  expect(forward.sample(1)).toEqual({ ...forward.at(0.125), pathSegment: 1 });
+
+  const reverse = createHelixMotion({ periodSeconds: 8, phase: 0, direction: 'reverse' });
+  expect(reverse.sample(0)).toEqual({ ...reverse.at(0), pathSegment: 0 });
+  expect(reverse.sample(1)).toEqual({ ...reverse.at(0.875), pathSegment: -1 });
 });
 
 test('helix path identity changes with the actual wrap at repeated fractional periods', () => {
@@ -123,13 +116,15 @@ test('helix path identity changes with the actual wrap at repeated fractional pe
   expect(helix.sample(0.5).pathSegment).toBe(4);
   expect(helix.sample(0.51).pathSegment).toBe(5);
   for (const periodSeconds of [0.1, 0.18, 1.2]) {
-    const motion = createHelixMotion({ periodSeconds });
-    let previous = motion.sample(0);
-    for (let index = 1; index <= 1000; index += 1) {
-      const current = motion.sample(index * periodSeconds / 10);
-      const jumped = current.state.elapsedSeconds < previous.state.elapsedSeconds;
-      expect(current.pathSegment !== previous.pathSegment).toBe(jumped);
-      previous = current;
+    for (const direction of ['forward', 'reverse'] as const) {
+      const motion = createHelixMotion({ periodSeconds, phase: 0.3, direction });
+      let previous = motion.sample(-10);
+      for (let index = 1; index <= 1000; index += 1) {
+        const current = motion.sample(-10 + index * periodSeconds / 10);
+        const jumped = direction === 'forward' ? current.phase < previous.phase : current.phase > previous.phase;
+        expect(current.pathSegment !== previous.pathSegment).toBe(jumped);
+        previous = current;
+      }
     }
   }
 });

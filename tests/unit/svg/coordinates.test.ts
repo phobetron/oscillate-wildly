@@ -28,7 +28,7 @@ describe('SVG coordinates', () => {
     (marker as unknown as { parentElement: typeof group }).parentElement = group;
     (path as unknown as { parentElement: typeof group }).parentElement = group;
     const current = worldFrame({ x: 100, y: 50 }, 1);
-    const trail = createSvgTrail<undefined>({ viewport, path });
+    const trail = createSvgTrail({ viewport, path });
 
     renderSvgMarker(current, { viewport, marker });
     trail.render(current);

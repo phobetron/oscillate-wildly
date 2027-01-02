@@ -1,12 +1,15 @@
-import { projectToCssPixels, type AnalyticMotionSource, type Framing } from '../core';
+import { projectToCssPixels, type AnalyticMotion, type AnalyticSample, type Framing, type Pose } from '../core';
+import { toPose } from '../runtime';
 import { cssPointToSvgPoint, measureSvgViewport, svgPathData } from './coordinates';
 
-export interface SvgStaticPathOptions<State> {
+export interface SvgStaticPathOptions<Sample extends AnalyticSample> {
   readonly viewport: SVGSVGElement;
   /** A consumer-created path. Its `d` attribute is restored on disposal. */
   readonly path: SVGPathElement;
-  readonly motion: AnalyticMotionSource<State>;
+  readonly motion: Omit<AnalyticMotion, 'at'> & Pick<AnalyticMotion<Sample>, 'at'>;
   readonly framing?: Framing;
+  /** Maps samples from motion.at(). Share a compatible mapping with the animated marker to align the path. */
+  readonly mapSample?: (sample: Sample) => Pose;
   /** Desired maximum CSS-pixel segment length. Defaults to 2. */
   readonly segmentLength?: number;
   /** Hard cap that bounds both sampling work and generated path length. */
@@ -30,27 +33,15 @@ const positiveInteger = (value: number, name: string): number => {
   return value;
 };
 
-const projectedPosition = <State>(
-  motion: AnalyticMotionSource<State>,
-  elapsedSeconds: number,
-  width: number,
-  height: number,
-  framing: Framing | undefined,
-) => {
-  const sample = motion.sample(elapsedSeconds);
-  return {
-    position: projectToCssPixels(sample.pose, { width, height }, framing, motion.bounds),
-    pathSegment: sample.pathSegment,
-  };
-};
-
 /**
- * Draws one period of an analytic motion into a consumer-owned SVG path.
+ * Draws an analytic motion's path from phase 0 to 1 into a consumer-owned SVG path.
  * Calling `render` after a size or framing change resamples the curve for the
  * current rendered viewport. Stateful sources are intentionally not accepted.
  */
-export const createSvgStaticPath = <State>(options: SvgStaticPathOptions<State>): SvgStaticPath => {
-  const { viewport, path, motion } = options;
+export const createSvgStaticPath = <S extends AnalyticSample, M extends AnalyticMotion<S> = AnalyticMotion<S>>(
+  options: SvgStaticPathOptions<ReturnType<M['at']>> & { readonly motion: M },
+): SvgStaticPath => {
+  const { viewport, path, motion, mapSample } = options;
   const segmentLength = finitePositive(options.segmentLength ?? 2, 'segmentLength');
   const maxSegments = positiveInteger(options.maxSegments ?? 2048, 'maxSegments');
   const initialPath = path.getAttribute('d');
@@ -64,14 +55,22 @@ export const createSvgStaticPath = <State>(options: SvgStaticPathOptions<State>)
       path.setAttribute('d', '');
       return;
     }
+    const projectedPosition = (phase: number) => {
+      const sample = motion.at(phase);
+      const pose = mapSample ? mapSample(sample) : toPose(motion, sample);
+      return {
+        position: projectToCssPixels(pose, viewportSize, framing, motion.bounds),
+        pathSegment: sample.pathSegment,
+      };
+    };
 
     // A modest first pass estimates arc length, then the full pass maintains
     // approximately the requested CSS-pixel segment length.
     const estimateSegments = Math.min(256, maxSegments);
     let length = 0;
-    let previous = projectedPosition(motion, 0, viewportSize.width, viewportSize.height, framing);
+    let previous = projectedPosition(0);
     for (let index = 1; index <= estimateSegments; index += 1) {
-      const current = projectedPosition(motion, motion.periodSeconds * index / estimateSegments, viewportSize.width, viewportSize.height, framing);
+      const current = projectedPosition(index / estimateSegments);
       if (current.pathSegment === previous.pathSegment) {
         length += Math.hypot(current.position.x - previous.position.x, current.position.y - previous.position.y);
       }
@@ -82,7 +81,7 @@ export const createSvgStaticPath = <State>(options: SvgStaticPathOptions<State>)
     let points = [];
     let previousSegment: number | undefined;
     for (let index = 0; index <= segments; index += 1) {
-      const sample = projectedPosition(motion, motion.periodSeconds * index / segments, viewportSize.width, viewportSize.height, framing);
+      const sample = projectedPosition(index / segments);
       if (points.length > 0 && sample.pathSegment !== previousSegment) {
         subpaths.push(svgPathData(points));
         points = [];
@@ -118,4 +117,6 @@ export const createSvgStaticPath = <State>(options: SvgStaticPathOptions<State>)
 };
 
 /** Convenience form for drawing a static analytic path once. */
-export const renderSvgStaticPath = <State>(options: SvgStaticPathOptions<State>): SvgStaticPath => createSvgStaticPath(options);
+export const renderSvgStaticPath = <Sample extends AnalyticSample>(
+  options: SvgStaticPathOptions<Sample>,
+): SvgStaticPath => createSvgStaticPath(options);

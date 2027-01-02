@@ -6,8 +6,8 @@ import { elements, worldFrame } from './fixtures';
 describe('renderSvgMarker', () => {
   test('composes a trail with the reusable default marker renderer', () => {
     const { viewport, marker, path } = elements();
-    const trail = createSvgTrail<undefined>({ viewport, path });
-    const current = worldFrame({ x: 100, y: 50, depth: 0.5, opacity: 0.25 }, 1);
+    const trail = createSvgTrail({ viewport, path });
+    const current = worldFrame({ x: 100, y: 50, scale: 0.5, opacity: 0.25 }, 1);
 
     trail.render(current);
     renderSvgMarker(current, { viewport, marker });

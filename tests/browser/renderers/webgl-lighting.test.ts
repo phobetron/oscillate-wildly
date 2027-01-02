@@ -124,7 +124,7 @@ for (const withoutDerivatives of [false, true]) {
           { pose: { x: -0.8, z: 1 }, marker: { color: [0.2, 0.6, 1] as const, radius: 12 } },
           { pose: { x: 0, z: -1 }, marker: { color: [0.2, 0.6, 1] as const, radius: 12 } },
           { pose: { x: 0.8, z: 1 }, marker: { color: [0.2, 0.6, 1] as const, radius: 12 } },
-        ], { camera: lightingCamera, accumulate: false, paint: { maxSamples: 3, limitBehavior }, lighting: true, withoutDerivatives });
+        ], { camera: lightingCamera, markerScale: false, accumulate: false, paint: { maxSamples: 3, limitBehavior }, lighting: true, withoutDerivatives });
         smooth.advance(1);
         smooth.advance(2);
         const row = Array.from({ length: 51 }, (_, index) => smooth.rgba(25 + index, 50));
@@ -148,8 +148,8 @@ for (const shape of ['circle', 'square'] as const) {
       const brightness = (pixel: readonly number[]) => pixel[0] + pixel[1] + pixel[2];
       for (const withoutDerivatives of [false, true]) {
         const depthLit = fixture([
-          { pose: { x: -0.5, z: 2, depth: 0.75 }, marker: { shape, color: [0.6, 0.7, 0.9] as const } },
-          { pose: { x: 0.5, z: -2, depth: 0.75 }, marker: { shape, color: [0.6, 0.7, 0.9] as const } },
+          { pose: { x: -0.5, z: 2, scale: 0.75 }, marker: { shape, color: [0.6, 0.7, 0.9] as const } },
+          { pose: { x: 0.5, z: -2, scale: 0.75 }, marker: { shape, color: [0.6, 0.7, 0.9] as const } },
         ], { camera: lightingCamera, withoutDerivatives });
         depthLit.advance(1);
         const flatNear = depthLit.rgba(25, 50);
@@ -195,7 +195,7 @@ for (const [label, mode] of [['trail', { trail: { width: 8 } }], ['paint', { pai
       const far = surface.rgba(70, 50);
       check(brightness(near) > brightness(far), 'Surface lighting includes the actual interpolated view depth');
       surface.canvas.width = surface.canvas.height = 200;
-      surface.observers.resize!();
+      await Promise.resolve(); // Deliver bitmap attribute mutations.
       check(surface.rgba(50, 50).every((value, index) => Math.abs(value - lit[index]) <= 1), 'Surface normals account for backing-pixel scale');
       surface.controller.setFraming({ fit: 'stretch', zoom: 2 });
       check(surface.rgba(50, 50).every((value, index) => Math.abs(value - lit[index]) <= 1), 'Zoom changes projection without changing physical surface lighting');
@@ -220,7 +220,7 @@ for (const shape of ['circle', 'square'] as const) {
       const joined = fixture([
         { pose: { x: -0.8, z: 2 }, marker: { shape, color: [0.2, 0.6, 1] as const } },
         { pose: { x: 0.8, z: -2 }, marker: { shape, color: [0.2, 0.6, 1] as const } },
-      ], { camera: lightingCamera, accumulate: false, paint: true, lighting: true });
+      ], { camera: lightingCamera, markerScale: false, accumulate: false, paint: true, lighting: true });
       joined.advance(1);
       const start = joined.rgba(8, 50);
       const startSurface = joined.rgba(22, 50);

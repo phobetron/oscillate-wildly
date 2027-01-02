@@ -1,4 +1,4 @@
-import type { Pose, Viewport } from '../core';
+import type { MotionSample, Pose, Viewport } from '../core';
 import { createTrailHistory } from '../runtime/trail';
 import { writeProjectionMatrix } from './controller';
 import type { WebGLDrawing } from './controller';
@@ -10,7 +10,7 @@ export interface WebGLAccumulationOptions {
   readonly maxSamples?: number;
 }
 
-export const createAccumulationDrawing = <State>(options: WebGLAccumulationOptions): WebGLDrawing<State> => {
+export const createAccumulationDrawing = <Sample extends MotionSample>(options: WebGLAccumulationOptions): WebGLDrawing<Sample> => {
   const accumulationLimit = options.maxSamples ?? 12000;
   const markers = createTrailHistory<WebGLMarker>(accumulationLimit);
   const markerProjection = new Float32Array(16);
@@ -39,7 +39,7 @@ export const createAccumulationDrawing = <State>(options: WebGLAccumulationOptio
           const markerChanged = (!sameMarkerTime || !previousMarker
             || retainedMarker.pose.x !== previousMarker.pose.x || retainedMarker.pose.y !== previousMarker.pose.y
             || (retainedMarker.pose.z ?? 0) !== (previousMarker.pose.z ?? 0)
-            || (retainedMarker.pose.depth ?? 1) !== (previousMarker.pose.depth ?? 1)
+            || (retainedMarker.pose.scale ?? 1) !== (previousMarker.pose.scale ?? 1)
             || retainedMarker.visibilityDepth !== previousMarker.visibilityDepth
             || retainedMarker.options.radius !== previousMarker.options.radius || retainedMarker.options.shape !== previousMarker.options.shape
             || retainedMarker.options.color!.length !== previousMarker.options.color!.length
@@ -65,11 +65,7 @@ export const createAccumulationDrawing = <State>(options: WebGLAccumulationOptio
             const projected = frame.project(retained.pose);
             renderer.draw(projected, camera ? projected.visibilityDepth : retained.visibilityDepth, frame.viewport, retained.options);
           } else if (markers.size > 1) {
-            // In planar mode the marker's retained clipping depth is packed into Z by the shader.
-            const projectVertex = (point: Pose) => camera ? frame.project(point) : {
-              ...frame.project(point), visibilityDepth: point.z ?? 0,
-            };
-            writeProjectionMatrix(projectVertex, frame.viewport, markerProjection);
+            writeProjectionMatrix(frame.project, frame.viewport, markerProjection);
             surface.drawMarkers(frame.viewport, markerProjection, !camera);
           }
         },
@@ -103,8 +99,9 @@ void main() {
   local = markerLocal;
   color = markerColor;
   circle = markerCircle;
-  vec3 position = vec3(corner.xy, planar ? markerDepth : corner.z);
-  gl_Position = projection * vec4(position, 1.0);
+  gl_Position = projection * vec4(corner, 1.0);
+  // A planar view can depend on all three model axes (e.g. helix X/Z).
+  if (planar) gl_Position.z = markerDepth * 2.0 - 1.0;
   gl_Position.xy += markerLocal * markerRadius * pixelScale * gl_Position.w;
   surfaceDepth = gl_Position.z;
 }`;
@@ -138,7 +135,7 @@ const createAccumulationRenderer = ({ gl, bindGeometry, geometryProgram, applyLi
 
   const packMarker = ({ pose, visibilityDepth, options }: WebGLMarker, slot: number): void => {
     const rgb = options.color ?? defaultMarkerColor;
-    const size = (options.radius ?? 5) * (pose.depth ?? 1);
+    const size = (options.radius ?? 5) * (pose.scale ?? 1);
     let offset = slot * markerSlotFloats;
     for (let corner = 0; corner < markerCorners.length; corner += 2) {
       markersVertices[offset++] = pose.x;

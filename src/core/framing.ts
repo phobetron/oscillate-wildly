@@ -29,12 +29,14 @@ export const projectToCssPixels = (
 
   const world = dimensions(bounds);
   const zoom = positive(framing.zoom ?? 1, 'zoom');
-  const fit = framing.fit ?? 'cover';
-  const requestedPadding = framing.padding ?? (fit === 'contain' ? 16 : 0);
+  const fit = framing.fit ?? 'contain';
+  const requestedPadding = framing.padding ?? 16;
   if (!Number.isFinite(requestedPadding) || requestedPadding < 0) {
     throw new RangeError('padding must be a finite, non-negative number');
   }
-  const padding = fit === 'contain' ? Math.min(requestedPadding, width / 2, height / 2) : 0;
+  // Keep at least half the shorter side drawable unless the caller chose the inset.
+  const limit = framing.padding === undefined ? 0.25 : 0.5;
+  const padding = fit === 'contain' ? Math.min(requestedPadding, width * limit, height * limit) : 0;
   const baseScaleX = (width - padding * 2) / world.width;
   const baseScaleY = (height - padding * 2) / world.height;
   const sharedScale = fit === 'contain'
@@ -49,7 +51,7 @@ export const projectToCssPixels = (
     x: (pose.x - (bounds.minX + bounds.maxX) / 2) * scaleX + width / 2 + offsetX,
     y: (pose.y - (bounds.minY + bounds.maxY) / 2) * scaleY + height / 2 + offsetY,
     ...(pose.z === undefined ? {} : { z: pose.z }),
-    ...(pose.depth === undefined ? {} : { depth: pose.depth }),
+    ...(pose.scale === undefined ? {} : { scale: pose.scale }),
     ...(pose.opacity === undefined ? {} : { opacity: pose.opacity }),
     scaleX,
     scaleY,

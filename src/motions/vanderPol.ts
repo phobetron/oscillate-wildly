@@ -1,31 +1,40 @@
-import type { Bounds, StatefulMotionSource } from '../core';
+import type { InclinationOptions, MotionSample, Point3D, StatefulMotion } from '../core';
+import { inclinedPlane } from './inclination';
 import { createStatefulMotion, type NumericalOptions } from './numerical';
 
-export interface VanderPolParams extends NumericalOptions {
+export interface VanderPolOptions extends NumericalOptions, InclinationOptions {
   readonly mu?: number;
   readonly initialX?: number;
+  /** Initial velocity before the phase portrait is tilted. */
   readonly initialY?: number;
 }
 
-export interface VanderPolState {
+export interface VanderPolSample extends MotionSample, Point3D {
+  /** Unrotated oscillator velocity, including when the phase portrait is edge-on. */
+  readonly velocity: number;
   readonly timeSeconds: number;
-  readonly x: number;
-  readonly y: number;
 }
 
-export const createVanderPolMotion = (params: VanderPolParams = {}): StatefulMotionSource<VanderPolState> => {
-  const mu = params.mu ?? 1;
-  const initialX = params.initialX ?? 1;
-  const initialY = params.initialY ?? 1;
+export const createVanderPolMotion = (options: VanderPolOptions = {}): StatefulMotion<VanderPolSample> => {
+  const mu = options.mu ?? 1;
+  const initialX = options.initialX ?? 1;
+  const initialY = options.initialY ?? 1;
   if (!Number.isFinite(mu) || !Number.isFinite(initialX) || !Number.isFinite(initialY)) throw new RangeError('Van der Pol parameters must be finite');
   // Fixed envelope sampled from the nominal seeded trajectory, with margin.
-  const bounds: Bounds = { minX: -0.75, maxX: 0.75, minY: -1, maxY: 1 };
+  const plane = inclinedPlane(options, 0.75, 1);
   return createStatefulMotion({
-    bounds,
+    name: 'vander-pol',
+    bounds: plane.bounds,
     initialState: [initialX, initialY] as const,
-    derivative: ([x, y]) => [y, -x - mu * (x * x - 1) * y] as const,
-    snapshot: ([x, y], timeSeconds) => ({ state: { timeSeconds, x, y }, pose: { x: x / 3, y: y / 3 } }),
-    timeScale: params.timeScale ?? 2.4,
-    runawayLimit: params.runawayLimit,
+    derivative: (state) => {
+      const x = state[0], velocity = state[1];
+      return [velocity, -x - mu * (x * x - 1) * velocity] as const;
+    },
+    snapshot: (state, timeSeconds) => {
+      const velocity = state[1];
+      return { timeSeconds, x: state[0], velocity, y: plane.y(velocity), z: plane.z(velocity) };
+    },
+    timeScale: options.timeScale ?? 2.4,
+    runawayLimit: options.runawayLimit,
   });
 };

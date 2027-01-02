@@ -6,59 +6,109 @@ export interface Bounds {
   readonly maxY: number;
 }
 
-/** Renderer-facing position and optional visual channels. */
-export interface Pose {
+export interface Point2D {
   readonly x: number;
   readonly y: number;
-  /** Optional world-space coordinate, independent of marker scale. */
-  readonly z?: number;
-  /** Nonnegative marker-size multiplier, independent of geometric or clipping depth. */
-  readonly depth?: number;
-  readonly opacity?: number;
 }
 
-/** The preserved model state paired with the position a renderer should draw. */
-export interface MotionSample<State> {
-  readonly state: State;
-  readonly pose: Pose;
-  /** Identity of a continuous path. A changed value prevents connecting across a jump. */
+export interface Point3D extends Point2D {
+  readonly z: number;
+}
+
+/** Raw model coordinates. A changed pathSegment signals a discontinuity. */
+export interface MotionSample extends Point2D {
   readonly pathSegment?: number;
 }
 
-export interface AnalyticMotionSource<State> {
+export interface AnalyticSample extends MotionSample {
+  readonly phase: number;
+}
+
+export interface InclinationOptions {
+  /** Radians about +X, rotating +Y toward +Z. Defaults to zero. */
+  readonly inclination?: number;
+}
+
+export interface AnalyticMotionOptions {
+  readonly periodSeconds?: number;
+  /** Initial fraction of a traverse. Defaults to 0 forward or 1 in reverse. */
+  readonly phase?: number;
+  readonly direction?: 'forward' | 'reverse';
+}
+
+export interface AnalyticMotion<S extends AnalyticSample = AnalyticSample> {
   readonly kind: 'analytic';
   readonly bounds: Bounds;
   readonly periodSeconds: number;
-  sample(elapsedSeconds: number): MotionSample<State>;
-  reset(): void;
+  sample(elapsedSeconds: number): S;
+  /** Direct geometric evaluation, including both endpoints, independent of playback. */
+  at(phase: number): S;
 }
 
-export interface StatefulMotionSource<State> {
+export interface StatefulMotion<S extends MotionSample = MotionSample> {
   readonly kind: 'stateful';
   readonly bounds: Bounds;
   step(realSeconds: number): void;
-  snapshot(): MotionSample<State>;
+  snapshot(): S;
   reset(): void;
 }
 
-export type MotionSource<State> =
-  | AnalyticMotionSource<State>
-  | StatefulMotionSource<State>;
+export type MotionSource<S extends MotionSample = MotionSample> =
+  | AnalyticMotion<S & AnalyticSample>
+  | StatefulMotion<S>;
+
+/** The sample delivered by playback, distributing over runtime choices of motion. */
+export type SampleOf<M extends MotionSource> = M extends AnalyticMotion
+  ? ReturnType<M['sample']>
+  : M extends StatefulMotion ? ReturnType<M['snapshot']> : never;
+
+export interface PlaybackOptions {
+  readonly autoplay?: boolean;
+  /** Limit scheduled renders per second without changing motion speed. */
+  readonly fps?: number;
+}
+
+export interface Timing {
+  readonly elapsedSeconds: number;
+  /** Active animation time since the preceding callback, zero on start and reset. */
+  readonly deltaSeconds: number;
+}
+
+export interface AnimationController {
+  pause(): void;
+  resume(): void;
+  reset(): void;
+  dispose(): void;
+  isPaused(): boolean;
+}
+
+/** Adapter coordinates and appearance after mapping a sample for display. */
+export interface Pose extends Point2D {
+  readonly z?: number;
+  /** Nonnegative marker-size multiplier, independent of geometric or clipping depth. */
+  readonly scale?: number;
+  readonly opacity?: number;
+}
 
 export interface Viewport {
   readonly width: number;
   readonly height: number;
 }
 
-/** Shared marker presentation, applied after motion interpolation and before rendering. */
-export interface MarkerScaleOptions {
-  /** Amplifies deviation from base marker size (scale 1). 0 disables variation; defaults to 1. */
-  readonly depthStrength?: number;
-  /** Lower marker-size clamp, finite and nonnegative. Defaults to 0. */
-  readonly minMarkerScale?: number;
-  /** Upper marker-size clamp, finite and at least the minimum. Omit for no upper limit. */
-  readonly maxMarkerScale?: number;
+export interface RendererController extends AnimationController {
+  setFraming(framing: Framing): void;
+  setMarkerScale(options: MarkerScaleOptions): void;
 }
+
+/** Applied after interpolation. Pass false for a constant marker size. */
+export type MarkerScaleOptions = false | {
+  /** Amplifies deviation from base marker size (scale 1). 0 disables variation; defaults to 1. */
+  readonly strength?: number;
+  /** Lower marker-size clamp, finite and nonnegative. Defaults to 0. */
+  readonly min?: number;
+  /** Upper marker-size clamp, finite and at least the minimum. Omit for no upper limit. */
+  readonly max?: number;
+};
 
 export type FrameFit = 'cover' | 'contain' | 'stretch';
 
@@ -67,6 +117,7 @@ export type FrameFit = 'cover' | 'contain' | 'stretch';
  * the viewport dimensions, so 0.1 moves the result right/down by 10%.
  */
 export interface Framing {
+  /** Defaults to contain, with padding of 16 CSS pixels or one quarter of the shorter viewport side, whichever is smaller. */
   readonly fit?: FrameFit;
   readonly zoom?: number;
   /** Fixed CSS-pixel inset for contain framing; consumers size it for custom or varying markers. */
@@ -84,12 +135,17 @@ export interface ProjectedPose extends Pose {
 }
 
 /** The complete renderer-facing result for one animation frame. */
-export interface Frame<State> {
-  readonly state: State;
+export interface Frame<S> {
+  /** The original, unprojected motion sample. */
+  readonly sample: S;
+  /** Adapter presentation, interpolated between fixed steps for numerical motions. */
   readonly pose: Pose;
-  readonly position: ProjectedPose;
+  readonly screen: ProjectedPose;
   readonly viewport: Viewport;
   readonly elapsedSeconds: number;
   readonly pathSegment?: number;
+  /** Map a raw sample of this motion and project it without simulation interpolation. */
+  readonly projectSample: (sample: S) => ProjectedPose;
+  /** Project an already mapped display pose without applying motion or scale mappings. */
   project(pose: Pose): ProjectedPose;
 }

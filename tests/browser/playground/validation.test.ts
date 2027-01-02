@@ -6,21 +6,31 @@ test('motion parameter validation describes the range and restores the committed
   await page.locator('#pause').click();
   await page.selectOption('#motion', 'helix');
 
-  const fade = page.getByRole('spinbutton', { name: 'End fade fraction' });
+  const phase = page.getByRole('spinbutton', { name: 'Initial phase' });
   const position = await page.locator('#svg-marker').getAttribute('transform');
-  await fade.fill('0.5');
-  await fade.press('Tab');
-  await expect(fade).toHaveValue('0.05');
-  await expect(fade).toHaveAttribute('aria-invalid', 'true');
-  await expect(fade).toHaveAccessibleDescription(/greater than 0 and less than 0\.5/);
+  await phase.fill('1.1');
+  await phase.press('Tab');
+  await expect(phase).toHaveValue('');
+  await expect(phase).toHaveAttribute('aria-invalid', 'true');
+  await expect(phase).toHaveAccessibleDescription(/at least 0 and at most 1/);
   await expect(page.locator('#motion-config .field-error')).toBeVisible();
   await expect(page.locator('#svg-marker')).toHaveAttribute('transform', position!);
 
-  await fade.fill('0.1');
-  await fade.press('Tab');
-  await expect(fade).toHaveValue('0.1');
-  await expect(fade).not.toHaveAttribute('aria-invalid', 'true');
+  await phase.fill('1');
+  await phase.press('Tab');
+  await expect(phase).toHaveValue('1');
+  await expect(phase).not.toHaveAttribute('aria-invalid', 'true');
   await expect(page.locator('#motion-config .field-error')).toHaveCount(0);
+
+  const turns = page.getByRole('spinbutton', { name: 'Turns' });
+  await turns.fill('0');
+  await turns.press('Tab');
+  await expect(turns).toHaveValue('4');
+  await expect(turns).toHaveAccessibleDescription(/nonzero/);
+  await turns.fill('-4');
+  await turns.press('Tab');
+  await expect(turns).toHaveValue('-4');
+  await expect(turns).not.toHaveAttribute('aria-invalid', 'true');
 
   await page.selectOption('#motion', 'ellipse');
   const radius = page.getByRole('spinbutton', { name: 'Horizontal radius' });

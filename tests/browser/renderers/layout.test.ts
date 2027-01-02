@@ -1,5 +1,5 @@
 import { test } from '../fixtures';
-import type { Frame, Framing, Pose, ProjectedPose } from '../../../src/core';
+import type { Frame, Framing, MotionSample, Pose, ProjectedPose } from '../../../src/core';
 
 test.beforeEach(async ({ page }) => { await page.goto('/fixtures'); });
 
@@ -26,8 +26,8 @@ test('transformed SVG ancestors preserve marker screen position', async ({ page 
         kind: 'analytic' as const,
         bounds: { minX: -1, maxX: 1, minY: -1, maxY: 1 },
         periodSeconds: 1,
-        sample: () => ({ state: null, pose: { x: 0.5, y: 0.5 } }),
-        reset() { },
+        sample: () => ({ x: 0.5, y: 0.5, phase: 0 }),
+        at: (phase: number) => ({ x: 0.5, y: 0.5, phase }),
       };
       const controller = animateSvg({ viewport: svg, marker }, source, { autoplay: false, framing: { fit: 'contain', padding: 0 } });
       cleanups.push(() => controller.dispose());
@@ -56,8 +56,8 @@ test('DOM and SVG overflow obey browser clipping', async ({ page }) => {
         kind: 'analytic' as const,
         bounds: { minX: -1, maxX: 1, minY: -1, maxY: 1 },
         periodSeconds: 1,
-        sample: () => ({ state: null, pose: { x: 1, y: 0 } }),
-        reset() { },
+        sample: () => ({ x: 1, y: 0, phase: 0 }),
+        at: (phase: number) => ({ x: 1, y: 0, phase }),
       };
       const viewport = document.createElement('div');
       viewport.style.cssText = 'position:fixed;left:20px;top:20px;width:100px;height:100px;overflow:visible;z-index:1000';
@@ -125,12 +125,13 @@ test('Canvas and SVG trails bound history and keep paused redraws stable', async
         const svgTrail = createSvgTrail({ viewport: svg, path, maxSamples });
         const makeFrame = (index: number) => {
           const pose = index === 0 ? { x: 20, y: 20 } : index === 1 ? { x: 20, y: 50 } : { x: 80, y: 50 };
-          return { state: null, pose, position: pose as ProjectedPose, viewport: { width: 100, height: 100 }, elapsedSeconds: index,
-            project: (point: Pose) => ({ ...point, scaleX: 1, scaleY: 1 }) };
+          const project = (point: Pose) => ({ ...point, scaleX: 1, scaleY: 1 });
+          return { sample: pose, pose, screen: project(pose), viewport: { width: 100, height: 100 }, elapsedSeconds: index,
+            project, projectSample: project };
         };
-        const draw = (frame: Frame<null>) => {
+        const draw = (frame: Frame<MotionSample>) => {
           context.clearRect(0, 0, 100, 100);
-          canvasTrail(context, frame);
+          canvasTrail(frame, context);
           svgTrail.render(frame);
         };
         try {
@@ -177,11 +178,11 @@ test('contain framing keeps Canvas DOM and SVG marker footprints inside viewport
         kind: 'analytic' as const,
         bounds: { minX: -1, maxX: 1, minY: -1, maxY: 1 },
         periodSeconds: 1,
-        sample: () => ({ state: null, pose: { x: 1, y: 1 } }),
-        reset() { },
+        sample: () => ({ x: 1, y: 1, phase: 0 }),
+        at: (phase: number) => ({ x: 1, y: 1, phase }),
       };
       for (const radius of [5, 24]) {
-        const framing: Framing = radius === 5 ? { fit: 'contain' } : { fit: 'contain', padding: 39 };
+        const framing: Framing | undefined = radius === 5 ? undefined : { fit: 'contain', padding: 39 };
         const canvas = document.createElement('canvas');
         canvas.width = canvas.height = 100;
         canvas.style.cssText = 'position:fixed;left:20px;top:150px;width:100px;height:100px';
@@ -190,9 +191,9 @@ test('contain framing keeps Canvas DOM and SVG marker footprints inside viewport
         let canvasPosition: ProjectedPose | undefined;
         const canvasController = animateCanvas(canvas, source, {
           autoplay: false, offscreen: false, framing,
-          render(context, frame) {
-            canvasPosition = frame.position;
-            renderCanvasMarker(context, frame, { radius });
+          render(frame, context) {
+            canvasPosition = frame.screen;
+            renderCanvasMarker(frame, context, { radius });
           },
         });
         cleanups.push(() => canvasController.dispose());

@@ -1,35 +1,28 @@
-import type { AnalyticMotionSource, Bounds, MotionSample } from '../core';
-import { createAnalyticMotion, positivePeriod, wrapElapsed } from './analytic';
+import type { AnalyticMotion, AnalyticMotionOptions, AnalyticSample, InclinationOptions, Point3D } from '../core';
+import { createAnalyticMotion } from './analytic';
+import { inclinedPlane } from './inclination';
 
-export interface EllipseParams {
-  readonly periodSeconds?: number;
+export interface EllipseOptions extends AnalyticMotionOptions, InclinationOptions {
   readonly radiusX?: number;
   readonly radiusY?: number;
 }
 
-export interface EllipseState {
-  readonly elapsedSeconds: number;
+export interface EllipseSample extends AnalyticSample, Point3D {
   readonly angleRadians: number;
-  readonly x: number;
-  readonly y: number;
-  readonly z: number;
 }
 
-export const createEllipseMotion = (params: EllipseParams = {}): AnalyticMotionSource<EllipseState> => {
-  const periodSeconds = positivePeriod(params.periodSeconds ?? 15);
-  const radiusX = params.radiusX ?? 1;
-  const radiusY = params.radiusY ?? 1;
+export const createEllipseMotion = (options: EllipseOptions = {}): AnalyticMotion<EllipseSample> => {
+  const radiusX = options.radiusX ?? 1;
+  const radiusY = options.radiusY ?? 1;
   if (!Number.isFinite(radiusX) || radiusX <= 0 || !Number.isFinite(radiusY) || radiusY <= 0) {
     throw new RangeError('radiusX and radiusY must be finite numbers greater than zero');
   }
-  const bounds: Bounds = { minX: -Math.abs(radiusX), maxX: Math.abs(radiusX), minY: -Math.abs(radiusY), maxY: Math.abs(radiusY) };
+  const plane = inclinedPlane(options, radiusX, radiusY);
 
-  return createAnalyticMotion(bounds, periodSeconds, (elapsedSeconds): MotionSample<EllipseState> => {
-    const wrapped = wrapElapsed(elapsedSeconds, periodSeconds);
-    const angleRadians = wrapped / periodSeconds * Math.PI * 2;
+  return createAnalyticMotion('ellipse', plane.bounds, 15, options, (phase) => {
+    const angleRadians = phase * Math.PI * 2;
     const x = -Math.sin(angleRadians) * radiusX;
-    const y = Math.cos(angleRadians) * radiusY;
-    const z = Math.abs(Math.cos(angleRadians / 2));
-    return { state: { elapsedSeconds: wrapped, angleRadians, x, y, z }, pose: { x, y, depth: z + 0.5 } };
+    const radial = Math.cos(angleRadians) * radiusY;
+    return { phase, angleRadians, x, y: plane.y(radial), z: plane.z(radial) };
   });
 };

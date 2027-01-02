@@ -36,7 +36,7 @@ for (const accumulate of [false, true]) {
 
 test('paused bitmap and CSS resize redraw retained geometry', async ({ page }) => {
   await page.evaluate(async () => {
-    const { fixture, check } = window.webglHarness;
+    const { fixture, check, waitForResize } = window.webglHarness;
     const red = [255, 0, 0, 255];
     const blank = [0, 0, 0, 0];
     const resized = fixture([{ pose: { x: -0.5 } }, { pose: { x: 0.5 } }]);
@@ -47,7 +47,7 @@ test('paused bitmap and CSS resize redraw retained geometry', async ({ page }) =
     resized.pixel(25, 50, red, 'Bitmap resize redraws accumulated history');
     resized.pixel(75, 50, red, 'Bitmap resize repaints current paused marker');
     resized.canvas.style.width = '200px';
-    resized.observers.resize!();
+    await waitForResize(resized.canvas);
     resized.pixel(75, 50, blank, 'CSS resize clears old projected marker');
     resized.pixel(150, 50, red, 'CSS resize reprojects current paused marker');
     resized.pixel(50, 50, red, 'CSS resize reprojects older accumulated markers');

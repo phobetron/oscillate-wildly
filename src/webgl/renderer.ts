@@ -6,7 +6,7 @@ import type { ResolvedWebGLLighting } from './lighting';
 export type WebGLColor = readonly [number, number, number];
 
 export interface WebGLMarkerOptions {
-  /** Radius in CSS pixels, multiplied by pose.depth. Defaults to 5. */
+  /** Radius in CSS pixels, multiplied by pose.scale. Defaults to 5. */
   readonly radius?: number;
   readonly color?: WebGLColor;
   readonly shape?: 'circle' | 'square';
@@ -49,12 +49,12 @@ void main() {
 }`;
 
 export const defaultMarkerColor: WebGLColor = [1, 0, 0];
-export const validateMarker = (position: Pick<Pose, 'x' | 'y' | 'depth'>, visibilityDepth: number, options: WebGLMarkerOptions): number => {
+export const validateMarker = (position: Pick<Pose, 'x' | 'y' | 'scale'>, visibilityDepth: number, options: WebGLMarkerOptions): number => {
   const markerRadius = options.radius ?? 5;
-  const depthScale = position.depth ?? 1;
-  const size = markerRadius * depthScale;
+  const markerScale = position.scale ?? 1;
+  const size = markerRadius * markerScale;
   const rgb = options.color ?? defaultMarkerColor;
-  if (!Number.isFinite(size) || markerRadius < 0 || depthScale < 0 || ![position.x, position.y, visibilityDepth].every(Number.isFinite)) {
+  if (!Number.isFinite(size) || markerRadius < 0 || markerScale < 0 || ![position.x, position.y, visibilityDepth].every(Number.isFinite)) {
     throw new RangeError('WebGL marker position, visibility depth, and radius must be finite; radius must be non-negative');
   }
   if (rgb.length !== 3 || !rgb.every((value) => Number.isFinite(value) && value >= 0 && value <= 1)) {
@@ -319,12 +319,12 @@ vec4 shade(vec3 base) {
     dispose,
     geometry: { gl, bindGeometry, geometryProgram, applyLighting, deleteGeometryProgram },
     /** World units per backing pixel (X/Y), and the camera depth span. */
-    setLighting(value: boolean | ResolvedWebGLLighting, viewScale: readonly [number, number, number], direction?: readonly [number, number, number]): void {
+    setLighting(value: ResolvedWebGLLighting, viewScale: readonly [number, number, number], direction: readonly [number, number, number]): void {
       if (viewScale.length !== 3 || !viewScale.every((value) => Number.isFinite(value) && value > 0)) {
         throw new RangeError('WebGL lighting view scale must contain three finite positive values');
       }
-      lighting = typeof value === 'boolean' ? resolveWebGLLighting(value) : value;
-      lightingDirection = direction ?? lighting.direction;
+      lighting = value;
+      lightingDirection = direction;
       lightingViewScale = [viewScale[0], viewScale[1], viewScale[2]];
     },
     resize(nextWidth: number, nextHeight: number): boolean {

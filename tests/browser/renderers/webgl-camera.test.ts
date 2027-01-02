@@ -29,10 +29,10 @@ test('camera projection selects coordinates and updates paused geometry', async 
       target.dispose();
     }
     const projected = fixture([{ pose: { x: -0.5, y: -0.5 }, point: { x: 0.5, y: 0.5, z: 0 } }], {
-      camera, position: ({ state }) => state.point!,
+      camera, position: ({ sample }) => sample.point!,
     });
     projected.pixel(75, 25, red, 'Camera projects selected 3D coordinates');
-    projected.pixel(25, 25, blank, 'Camera uses position callback instead of legacy pose');
+    projected.pixel(25, 25, blank, 'Position override leaves the original point transparent');
     projected.controller.setCamera({ ...camera, bounds: { minX: -2, maxX: 2, minY: -2, maxY: 2 } });
     projected.pixel(75, 25, blank, 'Camera update moves retained geometry out of its old projection');
     projected.pixel(62, 37, red, 'Camera update reprojects current frame');
@@ -109,7 +109,7 @@ test('a camera callback projects the current and retained markers in one draw', 
 
 test('camera callback results are validated and captured for redraw and recovery', async ({ page }) => {
   await page.evaluate(async () => {
-    const { fixture, lose, check } = window.webglHarness;
+    const { fixture, lose, check, waitForResize } = window.webglHarness;
     const bounds = { minX: -1, maxX: 1, minY: -1, maxY: 1 };
     const red = [255, 0, 0, 255];
     const camera = { position: { x: 0, y: 0, z: 5 }, bounds, near: 1, far: 9 };
@@ -117,11 +117,13 @@ test('camera callback results are validated and captured for redraw and recovery
     const retained = fixture([{ pose: { x: -0.5 } }], {
       camera() { calls += 1; return camera; },
     });
+    await waitForResize(retained.canvas);
+    const initialCalls = calls;
     camera.position.z = 0;
     let error: unknown;
     try { retained.controller.setFraming({ fit: 'stretch' }); }
     catch (caught) { error = caught; }
-    check(error instanceof RangeError && calls === 2, 'Each fresh camera result is validated before drawing');
+    check(error instanceof RangeError && calls === initialCalls + 1, 'Each fresh camera result is validated before drawing');
     retained.pixel(25, 50, red, 'An invalid camera leaves the last frame intact');
     retained.controller.setLighting(false);
     retained.pixel(25, 50, red, 'Lighting redraw uses the captured camera');
@@ -129,14 +131,14 @@ test('camera callback results are validated and captured for redraw and recovery
     retained.controller.setLighting(false);
     await restore();
     retained.pixel(25, 50, red, 'Context restoration uses the captured camera');
-    check(calls === 2, 'Lighting redraw and context replay do not invoke the camera callback');
+    check(calls === initialCalls + 1, 'Lighting redraw and context replay do not invoke the camera callback');
     const restoreAfterOverride = await lose(retained);
     retained.canvas.width = 0;
     retained.controller.setCamera({ ...camera, position: { x: 0, y: 0, z: -5 } });
     retained.canvas.width = 100;
     await restoreAfterOverride();
     retained.pixel(75, 50, red, 'A fixed camera selected while unavailable takes effect on recovery');
-    check(calls === 2, 'The camera override remains active after recovery');
+    check(calls === initialCalls + 1, 'The camera override remains active after recovery');
   });
 });
 
@@ -212,5 +214,59 @@ test('camera changes reveal retained geometry previously clipped', async ({ page
     retainedClip.controller.setCamera({ ...camera, position: { x: 0, y: 0, z: 6 }, far: 10 });
     retainedClip.pixel(25, 50, red, 'Clipped retained geometry becomes visible in a new camera');
     retainedClip.dispose();
+  });
+});
+
+test('switching between planar X/Z and camera X/Y reprojects every helix deposit', async ({ page }) => {
+  await page.evaluate(() => {
+    const { fixture, createHelixMotion } = window.webglHarness;
+    const red = [255, 0, 0, 255];
+    const blank = [0, 0, 0, 0];
+    const camera = {
+      position: { x: 0, y: 0, z: 5 }, near: 1, far: 9,
+      bounds: { minX: -1, maxX: 1, minY: -1, maxY: 1 },
+    };
+    const motion = createHelixMotion({ phase: 0.125, turns: 1, periodSeconds: 0.2 });
+    const target = fixture([], { markerScale: { strength: 0 } }, motion);
+    target.controller.resume();
+    target.step(0);
+    target.step(50);
+    target.controller.pause();
+    // Two samples at phases 1/8 and 3/8 share Y and have distinct Z.
+    target.pixel(85, 12, red, 'First deposit uses Z for planar screen Y');
+    target.pixel(15, 37, red, 'Second deposit uses Z for planar screen Y');
+    target.controller.setCamera(camera);
+    target.pixel(85, 15, red, 'Initial deposit retained the radial Y coordinate');
+    target.pixel(15, 15, red, 'Latest deposit uses the same camera projection');
+    target.pixel(85, 38, blank, 'No stale deposit with Z substituted for model Y');
+    target.controller.setCamera(undefined);
+    target.pixel(85, 12, red, 'Restored planar projection uses the first Z');
+    target.pixel(15, 37, red, 'Restored planar projection uses the last Z');
+  });
+});
+
+test('camera sizing follows the mapped brush point and can be disabled independently of Z', async ({ page }) => {
+  await page.evaluate(() => {
+    const { fixture } = window.webglHarness;
+    const camera = {
+      position: { x: 0, y: 0, z: 5 }, near: 1, far: 9,
+      bounds: { minX: -1, maxX: 1, minY: -1, maxY: 1 },
+    };
+    const red = [255, 0, 0, 255];
+    const blank = [0, 0, 0, 0];
+    for (const z of [-1, 1]) {
+      const brush = fixture([{ pose: { z: -z }, point: { x: 0, y: 0, z } }], {
+        camera, position: ({ sample }) => sample.point!, accumulate: false, paint: true,
+      });
+      // With a 10 px brush, the near and far footprints have radii of 15 and 5 px.
+      brush.pixel(57, 50, z === 1 ? red : blank, 'The mapped point controls brush size');
+      brush.pixel(62, 50, z === 1 ? red : blank, 'The near brush grows beyond its base radius');
+      brush.controller.setMarkerScale(false);
+      brush.pixel(57, 50, z === 1 ? red : blank, 'Existing paint retains the sampled brush size');
+      brush.controller.reset();
+      brush.pixel(57, 50, red, 'Constant size restores the base footprint');
+      brush.pixel(62, 50, blank, 'Constant size disables enlargement');
+      brush.dispose();
+    }
   });
 });

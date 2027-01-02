@@ -1,5 +1,4 @@
-import type { Pose } from '../core/types';
-import type { Point3D } from '../core/orthographic';
+import type { Point3D, Pose } from '../core/types';
 
 /** Chronological strip + cap slots, with only each stroke's start/end caps visible. */
 export interface PaintFootprints {

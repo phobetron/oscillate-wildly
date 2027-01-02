@@ -11,11 +11,12 @@ test.beforeEach(async ({ page }) => {
 test('planar appearance, trails and accumulation redraw pixels while preserving pause and time', async ({ page }) => {
   const { change: webglChange, click: webglClick, readout: webglReadout, animate: animateWebGLFor } = await webglControls(page);
   await webglChange('#motion', 'ellipse');
+  await webglChange('#webgl-view', 'planar');
   assert.equal(await page.locator('#webgl-trail').isDisabled(), false);
   assert.equal(await page.locator('#show-path').isDisabled(), true);
   assert.equal(await page.locator('#clear-drawing').isDisabled(), false);
   assert.equal(await page.locator('#webgl-camera').isDisabled(), true);
-  assert.equal(await page.locator('#webgl-view option[value="spatial"]').evaluate((option: HTMLOptionElement) => option.disabled), true);
+  assert.equal(await page.locator('#webgl-view option[value="spatial"]').evaluate((option: HTMLOptionElement) => option.disabled), false);
   await webglChange('#parameter-controls [data-parameter="periodSeconds"]', 1);
   await page.locator('#projection-config > summary').click();
   await page.selectOption('#fit', 'contain');

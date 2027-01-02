@@ -1,5 +1,4 @@
-import type { CanvasRenderer } from '../canvas';
-import type { Pose } from '../core';
+import type { Frame, MotionSample, Pose } from '../core';
 import { createTrailHistory } from '../runtime/trail';
 
 export interface CanvasTrailOptions {
@@ -10,18 +9,21 @@ export interface CanvasTrailOptions {
   readonly width?: number;
 }
 
-export type CanvasTrailRenderer<State> = CanvasRenderer<State> & { clear(): void };
+export type CanvasTrailRenderer<Sample extends MotionSample = MotionSample> = (<S extends Sample>(
+  frame: Frame<S>,
+  context: CanvasRenderingContext2D,
+) => void) & { clear(): void };
 
 /**
  * Returns a bounded history renderer. Call it before a marker in a custom
  * Canvas renderer to draw the trail behind that marker.
  */
-export const createCanvasTrail = <State>(
+export const createCanvasTrail = <Sample extends MotionSample>(
   options: CanvasTrailOptions = {},
-): CanvasTrailRenderer<State> => {
+): CanvasTrailRenderer<Sample> => {
   const history = createTrailHistory<Pose>(options.maxSamples);
 
-  const render: CanvasTrailRenderer<State> = (context, frame) => {
+  const render: CanvasTrailRenderer<Sample> = (frame, context) => {
     history.add({ ...frame.pose }, frame.elapsedSeconds, frame.pathSegment);
     if (history.size < 2) return;
     const segments = history.segments();

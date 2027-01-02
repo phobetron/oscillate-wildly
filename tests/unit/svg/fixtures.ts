@@ -1,5 +1,4 @@
-import type { Pose } from '../../../src/core';
-import type { Frame } from '../../../src/runtime';
+import type { Frame, MotionSample, Pose } from '../../../src/core';
 
 const attributes = (initial: Record<string, string> = {}) => {
   const values = new Map(Object.entries(initial));
@@ -34,18 +33,21 @@ export const elements = () => {
   return { viewport, marker, path, localViewport };
 };
 
-export const frame = (x: number, y: number, elapsedSeconds = x): Frame<undefined> => ({
-  state: undefined, pose: { x, y }, position: { x, y, scaleX: 1, scaleY: 1 },
-  viewport: { width: 200, height: 100 }, elapsedSeconds,
-  project: (pose) => ({ ...pose, scaleX: 1, scaleY: 1 }),
-});
+export const worldFrame = (pose: Pose, elapsedSeconds: number, multiplier = 1): Frame<MotionSample> => {
+  const project = (point: Pose) => ({
+    ...point, x: point.x * multiplier, y: point.y * multiplier, scaleX: 1, scaleY: 1,
+  });
+  return {
+    sample: { x: pose.x, y: pose.y },
+    pose,
+    screen: project(pose),
+    viewport: { width: 200, height: 100 },
+    elapsedSeconds,
+    project,
+    projectSample: project,
+  };
+};
 
-export const worldFrame = (pose: Pose, elapsedSeconds: number, multiplier = 1): Frame<undefined> => ({
-  state: undefined,
-  pose,
-  position: { x: pose.x * multiplier, y: pose.y * multiplier, scaleX: 1, scaleY: 1 },
-  viewport: { width: 200, height: 100 },
-  elapsedSeconds,
-  project: (projected) => ({ ...projected, x: projected.x * multiplier, y: projected.y * multiplier, scaleX: 1, scaleY: 1 }),
-});
+export const frame = (x: number, y: number, elapsedSeconds = x): Frame<MotionSample> =>
+  worldFrame({ x, y }, elapsedSeconds);
 

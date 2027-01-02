@@ -1,16 +1,17 @@
+import { mockBrowser, mockClock } from '../support/browser';
 import { describe, expect, it } from '@rstest/core';
 import { animateWebGL } from '../../../src/webgl';
 import { createHelixMotion } from '../../../src/motions/helix';
 
-import { fakeGL, Platform, Canvas, source, camera, loss, restore, uploadedTrail, coordinates } from './fixtures';
+import { fakeGL, Canvas, source, camera, loss, restore, uploadedTrail, coordinates } from './fixtures';
 
 describe('WebGL trail', () => {
   it('retains Helix tail segments without connecting the end of a cycle to the next start', () => {
     const gl = fakeGL();
-    const platform = new Platform();
+    const platform = mockClock();
     const canvas = new Canvas(gl.value);
     const controller = animateWebGL(canvas.asElement(), createHelixMotion({ periodSeconds: 0.18, turns: 1 }), {
-      platform, trail: { maxSamples: 12, width: 2 }, marker: () => null, framing: { fit: 'stretch', padding: 0 },
+      trail: { maxSamples: 12, width: 2 }, marker: () => null, framing: { fit: 'stretch', padding: 0 },
     });
     platform.fire(0);
     for (let time = 40; time <= 160; time += 40) platform.fire(time);
@@ -34,14 +35,15 @@ describe('WebGL trail', () => {
 
   it('bounds tail history, copies poses, and does not age it on paused redraws', () => {
     const gl = fakeGL();
-    const platform = new Platform();
-    const pose = { x: 0, y: 0 };
+    const platform = mockClock();
+    const sample = { x: 0, y: 0, phase: 0 };
     const motion = { ...source(), sample: (time: number) => {
-      pose.x = time;
-      return { state: time, pose };
+      sample.x = time;
+      sample.phase = time;
+      return sample;
     } };
     const controller = animateWebGL(new Canvas(gl.value).asElement(), motion, {
-      platform, trail: { maxSamples: 3, width: 4 }, framing: { fit: 'stretch' },
+      trail: { maxSamples: 3, width: 4 }, framing: { fit: 'stretch' },
       marker: { color: [0, 1, 0] },
     });
     platform.fire(0);
@@ -66,11 +68,11 @@ describe('WebGL trail', () => {
 
   it('clears history immediately and resets it without retaining a connector', () => {
     const gl = fakeGL();
-    const platform = new Platform();
+    const platform = mockClock();
     const canvas = new Canvas(gl.value);
     let time = 0;
     const controller = animateWebGL(canvas.asElement(), source(), {
-      platform, trail: true, marker: (frame) => { time = frame.elapsedSeconds; return {}; },
+      trail: true, marker: (frame) => { time = frame.elapsedSeconds; return {}; },
     });
     platform.fire(0); platform.fire(100);
     controller.pause();
@@ -92,13 +94,13 @@ describe('WebGL trail', () => {
     for (const trail of [{ maxSamples: 0 }, { maxSamples: 1.5 }, { maxSamples: Infinity }, { maxSamples: -Infinity },
       { width: -1 }, { width: NaN }, { color: [1, -1, 0] as const }]) {
       const gl = fakeGL();
-      expect(() => animateWebGL(new Canvas(gl.value).asElement(), source(), { trail, platform: new Platform() })).toThrow();
+      expect(() => animateWebGL(new Canvas(gl.value).asElement(), source(), { trail })).toThrow();
       expect(gl.count('createProgram')).toBe(0);
     }
     expect(() => animateWebGL(new Canvas(null).asElement(), source(), { trail: true, accumulate: true })).toThrow(/cannot be combined/);
     const gl = fakeGL();
-    const platform = new Platform();
-    const controller = animateWebGL(new Canvas(gl.value).asElement(), source(), { platform, trail: { maxSamples: 1 } });
+    const platform = mockClock();
+    const controller = animateWebGL(new Canvas(gl.value).asElement(), source(), { trail: { maxSamples: 1 } });
     platform.fire(0); platform.fire(100);
     expect(gl.count('bufferSubData')).toBe(0);
     expect(gl.count('createProgram')).toBe(2);
@@ -107,9 +109,9 @@ describe('WebGL trail', () => {
 
   it('keeps each planar sample visibility depth and lets explicit tail color override marker color', () => {
     const gl = fakeGL();
-    const platform = new Platform();
+    const platform = mockClock();
     const controller = animateWebGL(new Canvas(gl.value).asElement(), source(), {
-      platform, trail: { color: [0, 0, 1] }, visibilityDepth: ({ state }) => state * 10,
+      trail: { color: [0, 0, 1] }, visibilityDepth: ({ sample }) => sample.x * 10,
       marker: { color: [0, 1, 0] },
     });
     platform.fire(0); platform.fire(50); platform.fire(100);
@@ -123,8 +125,8 @@ describe('WebGL trail', () => {
   it('releases all resources when lazy trail setup fails', () => {
     for (const failure of ['shader', 'uniform', 'buffer']) {
       const gl = fakeGL();
-      const platform = new Platform();
-      const controller = animateWebGL(new Canvas(gl.value).asElement(), source(), { platform, trail: true });
+      const platform = mockBrowser();
+      const controller = animateWebGL(new Canvas(gl.value).asElement(), source(), { trail: true });
       if (failure === 'shader') gl.failCompile();
       if (failure === 'uniform') gl.failUniform();
       if (failure === 'buffer') Object.assign(gl.value, { createBuffer: () => null });
@@ -135,18 +137,18 @@ describe('WebGL trail', () => {
       expect(gl.count('deleteBuffer')).toBe(gl.count('createBuffer'));
       expect(gl.count('deleteFramebuffer')).toBe(gl.count('createFramebuffer'));
       expect(platform.callbacks.size).toBe(0);
-      expect(platform.resize).toBeUndefined();
+      expect(platform.resizeCallbacks.size).toBe(0);
       controller.dispose();
     }
   });
 
   it('reprojects retained XYZ samples on camera, framing, resize, and context recovery', () => {
     const gl = fakeGL();
-    const platform = new Platform();
+    const platform = mockBrowser();
     const canvas = new Canvas(gl.value);
     const controller = animateWebGL(canvas.asElement(), source(), {
-      platform, trail: true, camera, framing: { fit: 'stretch' }, marker: () => null,
-      position: ({ state }) => ({ x: state, y: 0, z: state * 10 }),
+      trail: true, camera, framing: { fit: 'stretch' }, marker: () => null,
+      position: ({ sample }) => ({ x: sample.x, y: 0, z: sample.x * 10 }),
     });
     platform.fire(0); platform.fire(100); platform.fire(200);
     controller.pause();
@@ -159,7 +161,7 @@ describe('WebGL trail', () => {
     expect(Math.min(...coordinates(uploadedTrail(gl), 0))).toBeCloseTo(0.2);
     canvas.cssWidth = 300;
     canvas.width = 600;
-    platform.resize?.();
+    platform.resizeCallbacks.get(canvas)?.();
     const vertices = uploadedTrail(gl);
     loss(canvas, gl);
     restore(canvas, gl);

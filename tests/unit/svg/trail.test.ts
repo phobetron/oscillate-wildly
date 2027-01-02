@@ -2,6 +2,7 @@ import { invalidCapacities } from '../support/adapters';
 import { describe, expect, test } from '@rstest/core';
 import { createSvgTrail } from '../../../src/svg/trail';
 import { createHelixMotion } from '../../../src/motions/helix';
+import { toPose } from '../../../src/runtime';
 import { elements, frame, worldFrame } from './fixtures';
 
 describe('createSvgTrail', () => {
@@ -11,7 +12,7 @@ describe('createSvgTrail', () => {
     const trail = createSvgTrail({ viewport, path, maxSamples: 4 });
     const render = (time: number, multiplier = 1) => {
       const sample = motion.sample(time);
-      trail.render({ ...worldFrame(sample.pose, time, multiplier), ...sample });
+      trail.render({ ...worldFrame(toPose(motion, sample), time, multiplier), sample, pathSegment: sample.pathSegment });
       return path.getAttribute('d')!;
     };
     const commands = (data: string) => data.match(/[ML]/g);
@@ -34,7 +35,7 @@ describe('createSvgTrail', () => {
 
   test('reprojects paused history without eviction and snapshots mutable poses', () => {
     const { viewport, path } = elements();
-    const trail = createSvgTrail<undefined>({ viewport, path, maxSamples: 2 });
+    const trail = createSvgTrail({ viewport, path, maxSamples: 2 });
     const pose = { x: 1, y: 1 };
     trail.render(worldFrame(pose, 1));
     pose.x = 2;
@@ -58,7 +59,7 @@ describe('createSvgTrail', () => {
 
   test('keeps trail samples bounded and restores the consumer path', () => {
     const { viewport, path } = elements();
-    const trail = createSvgTrail<undefined>({ viewport, path, maxSamples: 2 });
+    const trail = createSvgTrail({ viewport, path, maxSamples: 2 });
     trail.render(frame(1, 1));
     trail.render(frame(2, 2));
     trail.render(frame(3, 3));
@@ -70,7 +71,7 @@ describe('createSvgTrail', () => {
 
   test('reprojects retained world poses on resize and clears when elapsed time resets', () => {
     const { viewport, path } = elements();
-    const trail = createSvgTrail<undefined>({ viewport, path, maxSamples: 3 });
+    const trail = createSvgTrail({ viewport, path, maxSamples: 3 });
     trail.render(worldFrame({ x: 1, y: 1 }, 1));
     trail.render(worldFrame({ x: 2, y: 2 }, 2, 2));
 

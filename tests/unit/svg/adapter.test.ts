@@ -1,3 +1,4 @@
+import { mockBrowser } from '../support/browser';
 import { describe, expect, test } from '@rstest/core';
 import { animateSvg } from '../../../src/svg';
 import { fixedMotion } from '../support/adapters';
@@ -20,7 +21,7 @@ describe('animateSvg', () => {
 
   test('leaves consumer SVG dimensions, viewBox, and overflow untouched', () => {
     const { viewport, marker } = elements();
-    const controller = animateSvg({ viewport, marker }, fixedMotion({ x: 0, y: 0, depth: 0.5, opacity: 0.25 }), { autoplay: false });
+    const controller = animateSvg({ viewport, marker }, fixedMotion({ x: 0, y: 0, scale: 0.5, opacity: 0.25 }), { autoplay: false });
 
     expect(viewport.getAttribute('width')).toBe('200');
     expect(viewport.getAttribute('height')).toBe('100');
@@ -40,7 +41,8 @@ describe('animateSvg', () => {
       autoplay: false,
       render: (received, receivedElements) => {
         calls += 1;
-        expect(received.position).toMatchObject({ x: 100, y: 50 });
+        expect(received.sample).toEqual({ x: 0, y: 0, phase: 0 });
+        expect(received.screen).toMatchObject({ x: 100, y: 50 });
         expect(receivedElements).toEqual({ viewport, marker });
       },
     });
@@ -53,23 +55,14 @@ describe('animateSvg', () => {
     const { viewport, marker, localViewport } = elements();
     let width = 200;
     localViewport.getBoundingClientRect = () => ({ left: 10, top: 20, width, height: 100 });
-    let resizeTarget: object | undefined;
-    let resize: (() => void) | undefined;
-    const platform = {
-      requestAnimationFrame: () => 1,
-      cancelAnimationFrame: () => undefined,
-      observeResize: (target: object, callback: () => void) => {
-        resizeTarget = target;
-        resize = callback;
-        return () => undefined;
-      },
-    };
-    const controller = animateSvg({ viewport, marker }, fixedMotion({ x: 0.5, y: 0 }), { autoplay: false, platform });
+    const { resizeCallbacks } = mockBrowser();
+    const controller = animateSvg({ viewport, marker }, fixedMotion({ x: 0.5, y: 0 }), {
+      autoplay: false, framing: { fit: 'cover' },
+    });
     const initial = marker.getAttribute('transform');
     width = 400;
-    resize?.();
+    resizeCallbacks.get(viewport)!();
 
-    expect(resizeTarget).toBe(viewport);
     expect(initial).toBe('translate(75 25) scale(1) rotate(10)');
     expect(marker.getAttribute('transform')).toBe('translate(100 25) scale(1) rotate(10)');
     expect(viewport.getAttribute('width')).toBe('200');

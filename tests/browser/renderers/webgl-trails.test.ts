@@ -1,6 +1,4 @@
 import { test } from '../fixtures';
-import type { MotionSource } from '../../../src/core';
-import type { FixtureSample } from './webgl-fixture';
 import { installWebGLHarness } from './webgl-fixture';
 
 test.beforeEach(async ({ page }) => {
@@ -23,7 +21,7 @@ for (const [label, drawing] of [
       const red = [255, 0, 0, 255];
       const blank = [0, 0, 0, 0];
       const label = 'trail' in drawing ? 'Helix tail' : `Helix ${drawing.paint.limitBehavior} paint`;
-      const helix = fixture([], { accumulate: false, ...drawing }, createHelixMotion({ periodSeconds: 0.18, turns: 1 }) as MotionSource<FixtureSample>);
+      const helix = fixture([], { accumulate: false, ...drawing }, createHelixMotion({ periodSeconds: 0.18, turns: 1 }));
       helix.controller.resume();
       helix.step(0);
       for (let frame = 0; frame < 4; frame++)
@@ -50,13 +48,13 @@ test('bounded trails retain CSS width through resize and context recovery', asyn
     const blank = [0, 0, 0, 0];
     const tail = fixture([
       { pose: { x: -0.8 }, skip: true }, { pose: { x: -0.4 }, skip: true },
-      { pose: { x: 0.4, depth: 0.01 }, skip: true }, { pose: { x: 0.8 }, skip: true },
+      { pose: { x: 0.4, scale: 0.01 }, skip: true }, { pose: { x: 0.8 }, skip: true },
     ], { accumulate: false, trail: { maxSamples: 2, width: 6 } });
     tail.advance(1);
     tail.pixel(20, 50, red, 'Tail connects retained samples');
     tail.advance(2);
     tail.pixel(20, 50, blank, 'Expired tail segment disappears');
-    tail.pixel(50, 52, red, 'Tail width uses CSS pixels independently of pose depth');
+    tail.pixel(50, 52, red, 'Tail width uses CSS pixels independently of pose scale');
     tail.pixel(50, 55, blank, 'Tail width is bounded');
     tail.controller.setFraming({ fit: 'stretch' });
     tail.pixel(50, 50, red, 'Paused redraws do not age the tail');

@@ -1,5 +1,4 @@
-import type { CanvasRenderer } from '../canvas';
-import type { AnalyticMotionSource, Pose } from '../core';
+import type { AnalyticMotion, AnalyticSample, Frame, Pose } from '../core';
 
 export interface CanvasPathOptions {
   readonly color?: string | CanvasGradient | CanvasPattern;
@@ -9,38 +8,39 @@ export interface CanvasPathOptions {
   readonly maxSegments?: number;
 }
 
-const cacheKey = <State>(frame: Parameters<CanvasRenderer<State>>[1], source: AnalyticMotionSource<State>): string => {
-  const bounds = source.bounds;
-  const lower = frame.project({ x: bounds.minX, y: bounds.minY });
-  const upper = frame.project({ x: bounds.maxX, y: bounds.maxY });
-  return [frame.viewport.width, frame.viewport.height, lower.x, lower.y, upper.x, upper.y].join(':');
-};
+type PathRenderer<Sample> = (
+  frame: Pick<Frame<Sample>, 'projectSample'>,
+  context: CanvasRenderingContext2D,
+) => void;
 
 /**
- * Returns a cached analytic-path renderer. It resamples only when projection
- * changes and refines until its sampled segments are about two CSS pixels.
+ * Returns a cached path renderer for the same analytic source mounted by
+ * animateCanvas. It resamples when projection changes and refines until its
+ * sampled segments are about two CSS pixels.
  */
-export const createCanvasPath = <State>(
-  source: AnalyticMotionSource<State>,
+export function createCanvasPath<S extends AnalyticSample, M extends AnalyticMotion<S> = AnalyticMotion<S>>(
+  source: M,
+  options?: CanvasPathOptions,
+): PathRenderer<ReturnType<M['at']>>;
+export function createCanvasPath<S extends AnalyticSample>(
+  source: Pick<AnalyticMotion<S>, 'at'>,
   options: CanvasPathOptions = {},
-): CanvasRenderer<State> => {
+): PathRenderer<S> {
   const maxSegments = options.maxSegments ?? 2048;
   if (!Number.isSafeInteger(maxSegments) || maxSegments < 1) {
     throw new RangeError('maxSegments must be a positive integer');
   }
-  let previousKey: string | undefined;
+  let previousProjectSample: Frame<S>['projectSample'] | undefined;
   let points: { position: Pose; pathSegment: number | undefined }[] = [];
 
-  return (context, frame) => {
-    const nextKey = cacheKey(frame, source);
-    if (nextKey !== previousKey) {
-      const project = (elapsedSeconds: number) => {
-        const sample = source.sample(elapsedSeconds);
-        return { position: frame.project(sample.pose), pathSegment: sample.pathSegment };
+  return (frame, context) => {
+    if (frame.projectSample !== previousProjectSample) {
+      const project = (phase: number) => {
+        const sample = source.at(phase);
+        return { position: frame.projectSample(sample), pathSegment: sample.pathSegment };
       };
       let segments = Math.min(32, maxSegments);
-      let sampled = Array.from({ length: segments + 1 }, (_, index) =>
-        project((index / segments) * source.periodSeconds));
+      let sampled = Array.from({ length: segments + 1 }, (_, index) => project(index / segments));
       while (segments < maxSegments) {
         let longest = 0;
         for (let index = 1; index < sampled.length; index += 1) {
@@ -52,11 +52,10 @@ export const createCanvasPath = <State>(
         }
         if (longest <= 2) break;
         segments = Math.min(segments * 2, maxSegments);
-        sampled = Array.from({ length: segments + 1 }, (_, index) =>
-          project((index / segments) * source.periodSeconds));
+        sampled = Array.from({ length: segments + 1 }, (_, index) => project(index / segments));
       }
       points = sampled;
-      previousKey = nextKey;
+      previousProjectSample = frame.projectSample;
     }
     if (points.length < 2) return;
 
@@ -76,4 +75,4 @@ export const createCanvasPath = <State>(
       context.restore();
     }
   };
-};
+}

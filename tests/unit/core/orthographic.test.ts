@@ -6,13 +6,13 @@ const viewport = { width: 200, height: 100 };
 const camera: OrthographicCamera = { position: { x: 0, y: 0, z: 10 }, near: 1, far: 11, bounds };
 
 test('2D projection preserves world z and marker visual channels', () => {
-  expect(projectToCssPixels({ x: 0, y: 0, z: 7, depth: 2, opacity: 0.4 }, viewport, {}, bounds))
-    .toMatchObject({ x: 100, y: 50, z: 7, depth: 2, opacity: 0.4 });
+  expect(projectToCssPixels({ x: 0, y: 0, z: 7, scale: 2, opacity: 0.4 }, viewport, {}, bounds))
+    .toMatchObject({ x: 100, y: 50, z: 7, scale: 2, opacity: 0.4 });
 });
 
-test('orthographic camera maps up toward negative screen Y and preserves marker depth', () => {
-  const projected = projectOrthographic({ x: 1, y: 1, z: 5, depth: 2, opacity: 0.4 }, viewport, camera, { fit: 'stretch' });
-  expect(projected).toMatchObject({ x: 200, y: 0, z: 5, depth: 2, opacity: 0.4, visibilityDepth: 0.4, scaleX: 100, scaleY: 50 });
+test('orthographic camera maps up toward negative screen Y and preserves marker scale', () => {
+  const projected = projectOrthographic({ x: 1, y: 1, z: 5, scale: 2, opacity: 0.4 }, viewport, camera, { fit: 'stretch' });
+  expect(projected).toMatchObject({ x: 200, y: 0, z: 5, scale: 2, opacity: 0.4, visibilityDepth: 0.4, scaleX: 100, scaleY: 50 });
   expect(projectOrthographic({ x: 0, y: 0 }, viewport, camera).visibilityDepth).toBe(0.9);
 });
 

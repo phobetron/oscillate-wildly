@@ -1,11 +1,10 @@
 import { createController } from '../runtime';
-import type { Controller, Frame } from '../runtime';
-import type { Framing, MarkerScaleOptions, MotionSource } from '../core';
+import type { Frame, Framing, MarkerScaleOptions, MotionSample, MotionSource, PlaybackOptions, Pose, RendererController, SampleOf } from '../core';
 
 /** A Canvas 2D render callback. Coordinates are CSS pixels. */
-export type CanvasRenderer<State> = (
+export type CanvasRenderer<Sample extends MotionSample> = (
+  frame: Frame<Sample>,
   context: CanvasRenderingContext2D,
-  frame: Frame<State>,
 ) => void;
 
 export interface CanvasMarkerOptions {
@@ -13,19 +12,22 @@ export interface CanvasMarkerOptions {
   readonly radius?: number;
   /** Any Canvas 2D fill style. Defaults to red. */
   readonly color?: string | CanvasGradient | CanvasPattern;
+  /** Overrides the pose's opacity cue. */
+  readonly opacity?: number;
 }
 
-export interface AnimateCanvasOptions<State> {
+export interface AnimateCanvasOptions<Sample extends MotionSample> extends PlaybackOptions {
   readonly framing?: Framing;
   readonly markerScale?: MarkerScaleOptions;
-  readonly autoplay?: boolean;
+  /** Maps a model sample to the position and appearance used for display. */
+  readonly mapSample?: (sample: Sample) => Pose;
   /** Lets the controller stop work while the canvas is outside the viewport. */
   readonly offscreen?: boolean;
   /** Clear the complete backing bitmap before each render. Defaults to true. */
   readonly clear?: boolean;
-  readonly marker?: CanvasMarkerOptions;
+  readonly marker?: CanvasMarkerOptions | ((frame: Frame<Sample>) => CanvasMarkerOptions);
   /** Replaces the built-in marker renderer. */
-  readonly render?: CanvasRenderer<State>;
+  readonly render?: CanvasRenderer<Sample>;
 }
 
 const cssViewport = (canvas: HTMLCanvasElement) => {
@@ -34,21 +36,21 @@ const cssViewport = (canvas: HTMLCanvasElement) => {
 };
 
 /** Draws the standard oscillate-wildly Canvas marker. */
-export const renderCanvasMarker = <State>(
+export const renderCanvasMarker = <Sample extends MotionSample>(
+  frame: Frame<Sample>,
   context: CanvasRenderingContext2D,
-  frame: Frame<State>,
   options: CanvasMarkerOptions = {},
 ): void => {
   context.save();
   try {
     context.fillStyle = options.color ?? 'red';
-    context.globalAlpha = frame.pose.opacity ?? 1;
-    const depthScale = frame.pose.depth ?? 1;
+    context.globalAlpha = options.opacity ?? frame.pose.opacity ?? 1;
+    const scale = frame.pose.scale ?? 1;
     context.beginPath();
     context.arc(
-      frame.position.x,
-      frame.position.y,
-      (options.radius ?? 5) * depthScale,
+      frame.screen.x,
+      frame.screen.y,
+      (options.radius ?? 5) * scale,
       0,
       Math.PI * 2,
     );
@@ -61,13 +63,18 @@ export const renderCanvasMarker = <State>(
 /**
  * Animates a motion source on an existing canvas without changing its bitmap
  * dimensions or CSS sizing. Render callbacks receive a context scaled to CSS
- * pixels so they can use Frame.position directly.
+ * pixels so they can use Frame.screen directly.
  */
-export const animateCanvas = <State>(
+export function animateCanvas<S extends MotionSample, M extends MotionSource<S> = MotionSource<S>>(
   canvas: HTMLCanvasElement,
-  motion: MotionSource<State>,
-  options: AnimateCanvasOptions<State> = {},
-): Controller => {
+  motion: M,
+  options?: AnimateCanvasOptions<SampleOf<M>>,
+): RendererController;
+export function animateCanvas<Sample extends MotionSample>(
+  canvas: HTMLCanvasElement,
+  motion: MotionSource<Sample>,
+  options: AnimateCanvasOptions<Sample> = {},
+): RendererController {
   const context = canvas.getContext('2d');
   if (!context) {
     throw new TypeError('canvas must provide a 2D rendering context');
@@ -79,12 +86,13 @@ export const animateCanvas = <State>(
     measureViewport: () => cssViewport(canvas),
     framing: options.framing,
     markerScale: options.markerScale,
+    mapSample: options.mapSample,
     autoplay: options.autoplay,
+    fps: options.fps,
     offscreen: options.offscreen ?? true,
-    render: (frame: Frame<State>) => {
-      const viewport = cssViewport(canvas);
-      const scaleX = canvas.width / viewport.width;
-      const scaleY = canvas.height / viewport.height;
+    render: (frame: Frame<Sample>) => {
+      const scaleX = canvas.width / frame.viewport.width;
+      const scaleY = canvas.height / frame.viewport.height;
 
       context.save();
       try {
@@ -94,13 +102,14 @@ export const animateCanvas = <State>(
         }
         context.scale(scaleX, scaleY);
         if (options.render) {
-          options.render(context, frame);
+          options.render(frame, context);
         } else {
-          renderCanvasMarker(context, frame, options.marker);
+          const marker = typeof options.marker === 'function' ? options.marker(frame) : options.marker;
+          renderCanvasMarker(frame, context, marker);
         }
       } finally {
         context.restore();
       }
     },
   });
-};
+}

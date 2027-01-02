@@ -1,4 +1,4 @@
-import type { Frame } from '../../../src/runtime';
+import type { Frame, MotionSample, Pose } from '../../../src/core';
 
 type Operation = readonly [string, ...number[]];
 
@@ -31,9 +31,12 @@ export const canvas = (drawing: CanvasRenderingContext2D) => ({
   getBoundingClientRect: () => ({ width: 200, height: 100 }),
 }) as unknown as HTMLCanvasElement;
 
-export const frame = (x: number, y: number, elapsedSeconds = x): Frame<undefined> => ({
-  state: undefined, pose: { x, y }, position: { x, y, scaleX: 1, scaleY: 1 },
+const project = (pose: Pose) => ({ ...pose, scaleX: 1, scaleY: 1 });
+
+export const frame = (x: number, y: number, elapsedSeconds = x): Frame<MotionSample> => ({
+  sample: { x, y }, pose: { x, y }, screen: { x, y, scaleX: 1, scaleY: 1 },
   viewport: { width: 100, height: 100 }, elapsedSeconds,
-  project: (pose) => ({ ...pose, scaleX: 1, scaleY: 1 }),
+  project,
+  projectSample: project,
 });
 

@@ -1,4 +1,5 @@
 import type { OrthographicCamera } from '../core';
+import type { Model } from '../motions/model';
 import type { WebGLColor } from './renderer';
 
 /** Render-time lighting shared by markers, trails, and retained paint. */
@@ -12,7 +13,7 @@ export interface WebGLLightingOptions {
   readonly directional?: {
     /** Finite, nonzero vector pointing toward the light; normalized internally. Defaults to [-0.45, 0.65, 1]. */
     readonly direction?: readonly [number, number, number];
-    /** View axes: right, up, toward viewer. World uses motion axes; planar view maps them to right, down, away. Defaults to view. */
+    /** View axes: right, up, toward viewer. World uses the axes of the drawing coordinates. Defaults to view. */
     readonly space?: 'view' | 'world';
     /** RGB channels in [0, 1]. Defaults to white. Also tints specular highlights. */
     readonly color?: WebGLColor;
@@ -123,9 +124,14 @@ const cross = (a: Vector, b: Vector): Vector => [a[1] * b[2] - a[2] * b[1], a[2]
 const dot = (a: Vector, b: Vector): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 /** Rotate the light into the same view basis as surface normals, without framing or projection scale. */
-export const lightingDirectionInView = (lighting: ResolvedWebGLLighting, camera?: OrthographicCamera): Vector => {
+export const lightingDirectionInView = (lighting: ResolvedWebGLLighting, camera?: OrthographicCamera, planarModel?: Model): Vector => {
   if (lighting.space === 'view') return lighting.direction;
-  if (!camera) return [lighting.direction[0], -lighting.direction[1], -lighting.direction[2]];
+  if (!camera) {
+    const [x, y, z] = lighting.direction;
+    if (planarModel === 'helix') return [x, -z, y];
+    if (planarModel === 'lorenz') return [y, -z, -x];
+    return [x, -y, -z];
+  }
   const target = camera.target ?? { x: 0, y: 0, z: 0 };
   const up = camera.up ?? { x: 0, y: 1, z: 0 };
   const forward = normalize([target.x - camera.position.x, target.y - camera.position.y, target.z - camera.position.z]);

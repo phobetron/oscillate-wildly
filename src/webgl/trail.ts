@@ -1,4 +1,4 @@
-import type { Pose, ProjectedPose, Viewport } from '../core';
+import type { MotionSample, Pose, ProjectedPose, Viewport } from '../core';
 import { createTrailHistory } from '../runtime/trail';
 import { drawMarker } from './controller';
 import type { WebGLDrawing } from './controller';
@@ -12,7 +12,7 @@ export interface WebGLTrailOptions extends WebGLTrailStyle {
   readonly color?: WebGLTrailStyle['color'];
 }
 
-export const createTrailDrawing = <State>(trail: WebGLTrailOptions): WebGLDrawing<State> => {
+export const createTrailDrawing = <Sample extends MotionSample>(trail: WebGLTrailOptions): WebGLDrawing<Sample> => {
   const history = createTrailHistory<{ pose: Pose; visibilityDepth: number }>(trail.maxSamples);
   if (!Number.isFinite(trail.width ?? 1) || (trail.width ?? 1) < 0) {
     throw new RangeError('WebGL trail width must be finite and non-negative');

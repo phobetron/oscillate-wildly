@@ -1,73 +1,16 @@
+import { mockBrowser, mockClock } from '../support/browser';
 import { describe, expect, it } from '@rstest/core';
-import { createController, type Frame, type RuntimePlatform } from '../../../src/runtime';
-import type { AnalyticMotionSource, MotionSample, StatefulMotionSource, Viewport } from '../../../src/core';
-
-class FakePlatform implements RuntimePlatform {
-  private nextHandle = 1;
-  private readonly callbacks = new Map<number, (timestamp: number) => void>();
-  private visibilityListener: ((visible: boolean) => void) | undefined;
-  private reducedMotionListener: ((reduced: boolean) => void) | undefined;
-  readonly resizeCallbacks = new Map<object, () => void>();
-  readonly intersectionCallbacks = new Map<object, (visible: boolean) => void>();
-  visible = true;
-  reduced = false;
-  requests = 0;
-
-  requestAnimationFrame(callback: (timestamp: number) => void): number {
-    const handle = this.nextHandle++;
-    this.callbacks.set(handle, callback);
-    this.requests += 1;
-    return handle;
-  }
-
-  cancelAnimationFrame(handle: unknown): void {
-    this.callbacks.delete(handle as number);
-  }
-
-  isDocumentVisible = (): boolean => this.visible;
-  prefersReducedMotion = (): boolean => this.reduced;
-  observeVisibility = (callback: (visible: boolean) => void): (() => void) => {
-    this.visibilityListener = callback;
-    return () => { this.visibilityListener = undefined; };
-  };
-  observeResize = (target: object, callback: () => void): (() => void) => {
-    this.resizeCallbacks.set(target, callback);
-    return () => { this.resizeCallbacks.delete(target); };
-  };
-  observeIntersection = (target: object, callback: (visible: boolean) => void): (() => void) => {
-    this.intersectionCallbacks.set(target, callback);
-    return () => { this.intersectionCallbacks.delete(target); };
-  };
-  observeReducedMotion = (callback: (reduced: boolean) => void): (() => void) => {
-    this.reducedMotionListener = callback;
-    return () => { this.reducedMotionListener = undefined; };
-  };
-
-  fire(timestamp: number): void {
-    const callbacks = [...this.callbacks.values()];
-    this.callbacks.clear();
-    callbacks.forEach((callback) => callback(timestamp));
-  }
-
-  setVisible(visible: boolean): void {
-    this.visible = visible;
-    this.visibilityListener?.(visible);
-  }
-
-  setReducedMotion(reduced: boolean): void {
-    this.reduced = reduced;
-    this.reducedMotionListener?.(reduced);
-  }
-}
+import { createController, type Frame } from '../../../src/runtime';
+import type { AnalyticMotion, MotionSample, StatefulMotion, Viewport } from '../../../src/core';
 
 const bounds = { minX: -10, maxX: 10, minY: -10, maxY: 10 };
 
-const analytic = (): AnalyticMotionSource<number> => ({
+const analytic = (): AnalyticMotion => ({
   kind: 'analytic',
   bounds,
   periodSeconds: 1,
-  sample: (elapsedSeconds): MotionSample<number> => ({ state: elapsedSeconds, pose: { x: elapsedSeconds, y: elapsedSeconds * 2 } }),
-  reset: () => undefined,
+  sample: (time) => ({ phase: time % 1, x: time, y: time * 2 }),
+  at: (phase) => ({ phase, x: phase, y: phase * 2 }),
 });
 
 const viewport = (): Viewport => ({ width: 200, height: 100 });
@@ -75,17 +18,17 @@ const viewport = (): Viewport => ({ width: 200, height: 100 });
 describe('createController', () => {
   describe('pose and presentation', () => {
     it('does not interpolate across a path jump and resumes interpolation within the new path', () => {
-      const platform = new FakePlatform();
+      const platform = mockClock();
       let step = 0;
-      const source: StatefulMotionSource<number> = {
+      const source: StatefulMotion = {
         kind: 'stateful', bounds,
         step: () => { step += 1; }, reset: () => { step = 0; },
-        snapshot: () => ({ state: step, pathSegment: step === 0 ? 0 : 1,
-          pose: { x: step === 0 ? 0 : 100 + 2 * (step - 1), y: 0 } }),
+        snapshot: () => ({ pathSegment: step === 0 ? 0 : 1,
+          x: step === 0 ? 0 : 100 + 2 * (step - 1), y: 0 }),
       };
-      let frame!: Frame<number>;
+      let frame!: Frame<MotionSample>;
       const controller = createController({
-        target: {}, source, platform, measureViewport: viewport,
+        target: {}, source, measureViewport: viewport,
         render: (next) => { frame = next; },
       });
       expect(frame.pathSegment).toBe(0);
@@ -108,131 +51,129 @@ describe('createController', () => {
     });
 
     it('updates marker presentation without changing simulation time, state, or pause', () => {
-      const platform = new FakePlatform();
-      const source = {
-        ...analytic(),
-        sample: (elapsed: number) => ({ state: elapsed, pose: { x: elapsed, y: 2, z: 3, opacity: 0.5, depth: 0.875 } }),
-      };
-      let frame!: Frame<number>;
+      const platform = mockClock();
+      const point = (phase: number) => ({ phase, x: phase, y: 2, z: 3, opacity: 0.5, scale: 0.875 });
+      const source = { ...analytic(), sample: point, at: point };
+      let frame!: Frame<ReturnType<typeof point>>;
       const controller = createController({
-        target: {}, source, platform, measureViewport: viewport,
+        target: {}, source, measureViewport: viewport,
         render: (next) => { frame = next; },
       });
       platform.fire(0);
       platform.fire(50);
       const before = frame;
       const requests = platform.requests;
-      controller.setMarkerScale({ depthStrength: 2 });
+      controller.setMarkerScale({ strength: 2 });
       expect(frame.elapsedSeconds).toBe(before.elapsedSeconds);
-      expect(frame.state).toBe(before.state);
-      expect(frame.pose).toEqual({ ...before.pose, depth: 0.75 });
-      expect(frame.position).toEqual(frame.project(frame.pose));
-      expect(frame.project(source.sample(0).pose).depth).toBe(0.875);
+      expect(frame.sample).toBe(before.sample);
+      expect(frame.pose).toEqual({ ...before.pose, scale: 0.75 });
+      expect(frame.screen).toEqual(frame.project(frame.pose));
+      expect(frame.project(source.sample(0)).scale).toBe(0.875);
       expect(controller.isPaused()).toBe(false);
       expect(platform.requests).toBe(requests);
       controller.pause();
-      controller.setMarkerScale({ depthStrength: 0 });
-      expect(frame.pose.depth).toBe(1);
+      controller.setMarkerScale({ strength: 0 });
+      expect(frame.pose.scale).toBe(1);
       expect(frame.elapsedSeconds).toBe(before.elapsedSeconds);
       expect(controller.isPaused()).toBe(true);
-      expect(source.sample(0).pose.depth).toBe(0.875);
+      expect(source.sample(0).scale).toBe(0.875);
       controller.reset();
       expect(frame.elapsedSeconds).toBe(0);
-      expect(frame.pose.depth).toBe(1);
+      expect(frame.pose.scale).toBe(1);
       controller.dispose();
     });
 
     it('applies scale clamps after stateful pose interpolation', () => {
-      const platform = new FakePlatform();
-      let depth = 0;
-      const source: StatefulMotionSource<number> = {
+      const platform = mockClock();
+      let scale = 0;
+      const source: StatefulMotion = {
         kind: 'stateful', bounds,
-        step: () => { depth += 0.4; },
-        reset: () => { depth = 0; },
-        snapshot: () => ({ state: depth, pose: { x: 0, y: 0, depth } }),
+        step: () => { scale += 0.4; },
+        reset: () => { scale = 0; },
+        snapshot: () => ({ x: 0, y: 0, scale }),
       };
-      let frame!: Frame<number>;
+      let frame!: Frame<MotionSample>;
       const controller = createController({
-        target: {}, source, platform, measureViewport: viewport,
-        markerScale: { minMarkerScale: 0.25, maxMarkerScale: 1 },
+        target: {}, source, measureViewport: viewport,
+        markerScale: { min: 0.25, max: 1 },
         render: (next) => { frame = next; },
       });
       platform.fire(0);
       platform.fire(10);
-      expect(frame.state).toBe(0.4);
-      expect(frame.pose.depth).toBe(0.25);
-      expect(source.snapshot().pose.depth).toBe(0.4);
+      expect(frame.sample).toMatchObject({ scale: 0.4 });
+      expect(frame.pose.scale).toBe(0.25);
+      expect(source.snapshot()).toMatchObject({ scale: 0.4 });
       platform.fire(15);
-      expect(frame.pose.depth).toBeCloseTo(0.32, 12);
+      expect(frame.pose.scale).toBeCloseTo(0.32, 12);
       controller.dispose();
     });
 
     it('rejects invalid marker updates atomically and rolls back a failed redraw', () => {
-      const platform = new FakePlatform();
+      const platform = mockBrowser();
       const target = {};
       let renders = 0;
       let fail = false;
-      let depth: number | undefined;
+      let scale: number | undefined;
       const controller = createController({
-        target, source: analytic(), platform, measureViewport: viewport, autoplay: false,
-        markerScale: { minMarkerScale: 1.5 },
+        target, source: analytic(), measureViewport: viewport, autoplay: false,
+        markerScale: { min: 1.5 },
         render: (frame) => {
           if (fail) throw new Error('consumer render failed');
           renders += 1;
-          depth = frame.pose.depth;
+          scale = frame.pose.scale;
         },
       });
-      expect(depth).toBe(1.5);
-      expect(() => controller.setMarkerScale({ minMarkerScale: 2, maxMarkerScale: 1 })).toThrow(/Minimum.*maximum/);
-      expect(() => controller.setMarkerScale({ depthStrength: NaN })).toThrow(/finite/);
+      expect(scale).toBe(1.5);
+      expect(() => controller.setMarkerScale({ min: 2, max: 1 })).toThrow(/Minimum.*maximum/);
+      expect(() => controller.setMarkerScale({ strength: NaN })).toThrow(/finite/);
       expect(renders).toBe(1);
       fail = true;
-      expect(() => controller.setMarkerScale({ depthStrength: 0 })).toThrow(/consumer render failed/);
+      expect(() => controller.setMarkerScale({ strength: 0 })).toThrow(/consumer render failed/);
       fail = false;
       controller.setFraming({});
-      expect(depth).toBe(1.5);
+      expect(scale).toBe(1.5);
       expect(controller.isPaused()).toBe(true);
       platform.resizeCallbacks.get(target)!();
-      expect(depth).toBe(1.5);
+      expect(scale).toBe(1.5);
       controller.dispose();
-      controller.setMarkerScale({ depthStrength: NaN });
+      controller.setMarkerScale({ strength: NaN });
       expect(renders).toBe(3);
     });
 
     it('does not claim a target or source when initial scale settings are invalid', () => {
-      const platform = new FakePlatform();
+      mockClock();
       const target = {};
-      const options = { target, source: analytic(), platform, measureViewport: viewport, render: () => undefined };
-      expect(() => createController({ ...options, markerScale: { maxMarkerScale: -1 } })).toThrow(/finite and nonnegative/);
+      const options = { target, source: analytic(), measureViewport: viewport, render: () => undefined };
+      expect(() => createController({ ...options, markerScale: { max: -1 } })).toThrow(/finite and nonnegative/);
       const controller = createController(options);
       controller.dispose();
     });
 
     it('updates framing without restarting the motion', () => {
-      const platform = new FakePlatform();
-      const frames: Frame<number>[] = [];
+      const platform = mockClock();
+      const frames: Frame<MotionSample>[] = [];
       const controller = createController({
         target: {}, source: analytic(), measureViewport: viewport,
-        render: (frame) => frames.push(frame), platform,
+        render: (frame) => frames.push(frame),
       });
       platform.fire(0);
       platform.fire(100);
       const elapsed = frames.at(-1)?.elapsedSeconds;
-      const oldX = frames.at(-1)?.position.x;
+      const oldX = frames.at(-1)?.screen.x;
       controller.setFraming({ fit: 'contain', offsetX: 0.25 });
       expect(frames.at(-1)?.elapsedSeconds).toBe(elapsed);
-      expect(frames.at(-1)?.position.x).not.toBe(oldX);
+      expect(frames.at(-1)?.screen.x).not.toBe(oldX);
       controller.dispose();
     });
   });
   describe('scheduling and suspension', () => {
     it('keeps advancing across repeated renderer redraw notifications and reactivates zero-sized targets', () => {
-      const platform = new FakePlatform();
+      const platform = mockClock();
       let available!: (available: boolean) => void;
       let size = 100;
       let elapsed = 0;
       const controller = createController({
-        target: {}, source: analytic(), platform,
+        target: {}, source: analytic(),
         measureViewport: () => ({ width: size, height: size }),
         observeAvailability: (notify) => { available = notify; return () => undefined; },
         render: (frame) => { elapsed = frame.elapsedSeconds; },
@@ -258,12 +199,12 @@ describe('createController', () => {
     });
 
     it('suspends availability independently and redraws restoration without advancing motion', () => {
-      const platform = new FakePlatform();
-      const frames: Frame<number>[] = [];
+      const platform = mockClock();
+      const frames: Frame<MotionSample>[] = [];
       let notify!: (available: boolean) => void;
       let releases = 0;
       const controller = createController({
-        target: {}, source: analytic(), measureViewport: viewport, platform,
+        target: {}, source: analytic(), measureViewport: viewport,
         render: (frame) => frames.push(frame),
         observeAvailability: (callback) => {
           notify = callback;
@@ -294,18 +235,18 @@ describe('createController', () => {
 
     it.each(['manual', 'visibility', 'intersection', 'reduced'] as const)(
       'availability restoration preserves the %s pause gate', (gate) => {
-        const platform = new FakePlatform();
+        const platform = mockBrowser();
         const target = {};
         let notify!: (available: boolean) => void;
         const controller = createController({
-          target, source: analytic(), measureViewport: viewport, platform, offscreen: true,
+          target, source: analytic(), measureViewport: viewport, offscreen: true,
           render: () => undefined,
           observeAvailability: (callback) => { notify = callback; return () => undefined; },
         });
         notify(false);
         if (gate === 'manual') controller.pause();
         if (gate === 'visibility') platform.setVisible(false);
-        if (gate === 'intersection') platform.intersectionCallbacks.get(target)?.(false);
+        if (gate === 'intersection') platform.setIntersecting(false);
         if (gate === 'reduced') platform.setReducedMotion(true);
         const requests = platform.requests;
         notify(true);
@@ -313,7 +254,7 @@ describe('createController', () => {
         expect(platform.requests).toBe(requests);
         if (gate === 'manual') controller.resume();
         if (gate === 'visibility') platform.setVisible(true);
-        if (gate === 'intersection') platform.intersectionCallbacks.get(target)?.(true);
+        if (gate === 'intersection') platform.setIntersecting(true);
         if (gate === 'reduced') platform.setReducedMotion(false);
         expect(controller.isPaused()).toBe(false);
         expect(platform.requests).toBe(requests + 1);
@@ -323,24 +264,24 @@ describe('createController', () => {
 
     it('keeps visual-time progress comparable at 60, 120, and 144 Hz', () => {
       const results = [60, 120, 144].map((refreshRate) => {
-        const platform = new FakePlatform();
+        const platform = mockClock();
         let state = 0;
         let analyticTime = 0;
         let statefulPosition = 0;
-        const source: StatefulMotionSource<number> = {
+        const source: StatefulMotion = {
           kind: 'stateful',
           bounds,
           step: (seconds) => { state += seconds; },
-          snapshot: () => ({ state, pose: { x: state, y: 0 } }),
+          snapshot: () => ({ x: state, y: 0 }),
           reset: () => { state = 0; },
         };
         const analyticController = createController({
           target: {}, source: analytic(), measureViewport: viewport,
-          render: (frame) => { analyticTime = frame.elapsedSeconds; }, platform,
+          render: (frame) => { analyticTime = frame.elapsedSeconds; },
         });
         const statefulController = createController({
           target: {}, source, measureViewport: viewport,
-          render: (frame) => { statefulPosition = frame.pose.x; }, platform,
+          render: (frame) => { statefulPosition = frame.pose.x; },
         });
         for (let frame = 0; frame <= refreshRate; frame += 1) {
           platform.fire(frame * 1000 / refreshRate);
@@ -356,15 +297,15 @@ describe('createController', () => {
     });
 
     it('renders an initial still frame, shares one RAF callback, and advances analytic elapsed time', () => {
-      const platform = new FakePlatform();
-      const first: Frame<number>[] = [];
-      const second: Frame<number>[] = [];
-      const firstController = createController({ target: {}, source: analytic(), measureViewport: viewport, render: (frame) => first.push(frame), platform });
-      const secondController = createController({ target: {}, source: analytic(), measureViewport: viewport, render: (frame) => second.push(frame), platform });
+      const platform = mockClock();
+      const first: Frame<MotionSample>[] = [];
+      const second: Frame<MotionSample>[] = [];
+      const firstController = createController({ target: {}, source: analytic(), measureViewport: viewport, render: (frame) => first.push(frame) });
+      const secondController = createController({ target: {}, source: analytic(), measureViewport: viewport, render: (frame) => second.push(frame) });
 
       expect(first).toHaveLength(1);
       expect(first[0].elapsedSeconds).toBe(0);
-      expect(first[0].position).toEqual(first[0].project(first[0].pose));
+      expect(first[0].screen).toEqual(first[0].project(first[0].pose));
       expect(platform.requests).toBe(1);
 
       platform.fire(0);
@@ -377,25 +318,25 @@ describe('createController', () => {
     });
 
     it('uses bounded fixed stateful steps and interpolates between snapshots', () => {
-      const platform = new FakePlatform();
+      const platform = mockClock();
       let state = 0;
       const steps: number[] = [];
-      const source: StatefulMotionSource<number> = {
+      const source: StatefulMotion = {
         kind: 'stateful',
         bounds,
         step: (seconds) => { steps.push(seconds); state += 1; },
-        snapshot: () => ({ state, pose: { x: state, y: 0, z: state * 3 } }),
+        snapshot: () => ({ x: state, y: 0, z: state * 3 }),
         reset: () => { state = 0; },
       };
-      const frames: Frame<number>[] = [];
-      const controller = createController({ target: {}, source, measureViewport: viewport, render: (frame) => frames.push(frame), platform });
+      const frames: Frame<MotionSample>[] = [];
+      const controller = createController({ target: {}, source, measureViewport: viewport, render: (frame) => frames.push(frame) });
 
       platform.fire(0);
       platform.fire(10);
       expect(steps).toHaveLength(1);
       expect(frames.at(-1)?.pose.x).toBeCloseTo(0.2, 8);
       expect(frames.at(-1)?.pose.z).toBeCloseTo(0.6, 8);
-      expect(frames.at(-1)?.position.z).toBeCloseTo(0.6, 8);
+      expect(frames.at(-1)?.screen.z).toBeCloseTo(0.6, 8);
 
       platform.fire(1010);
       expect(steps).toHaveLength(7);
@@ -404,9 +345,9 @@ describe('createController', () => {
     });
 
     it('freezes elapsed time while hidden and resumes without catch-up', () => {
-      const platform = new FakePlatform();
-      const frames: Frame<number>[] = [];
-      const controller = createController({ target: {}, source: analytic(), measureViewport: viewport, render: (frame) => frames.push(frame), platform });
+      const platform = mockBrowser();
+      const frames: Frame<MotionSample>[] = [];
+      const controller = createController({ target: {}, source: analytic(), measureViewport: viewport, render: (frame) => frames.push(frame) });
 
       platform.fire(0);
       platform.fire(100);
@@ -421,9 +362,9 @@ describe('createController', () => {
     });
 
     it('caps analytic elapsed time after a visible stall and responds to reduced-motion changes', () => {
-      const platform = new FakePlatform();
-      const frames: Frame<number>[] = [];
-      const controller = createController({ target: {}, source: analytic(), measureViewport: viewport, render: (frame) => frames.push(frame), platform });
+      const platform = mockBrowser();
+      const frames: Frame<MotionSample>[] = [];
+      const controller = createController({ target: {}, source: analytic(), measureViewport: viewport, render: (frame) => frames.push(frame) });
 
       platform.fire(0);
       platform.fire(1_000);
@@ -441,10 +382,9 @@ describe('createController', () => {
   });
   describe('ownership and cleanup', () => {
     it('releases availability observation after failed setup', () => {
-      const platform = new FakePlatform();
       let releases = 0;
       expect(() => createController({
-        target: {}, source: analytic(), measureViewport: viewport, platform,
+        target: {}, source: analytic(), measureViewport: viewport,
         render: () => { throw new Error('render failed'); },
         observeAvailability: () => () => { releases += 1; },
       })).toThrow(/render failed/);
@@ -452,20 +392,19 @@ describe('createController', () => {
     });
 
     it('stops on zero-sized viewports, resumes from its resize target, and keeps lifecycle operations idempotent', () => {
-      const platform = new FakePlatform();
+      const platform = mockBrowser();
       const target = {};
       const resizeTarget = {};
       let size = 0;
       let resets = 0;
       let disposals = 0;
-      const frames: Frame<number>[] = [];
+      const frames: Frame<MotionSample>[] = [];
       const controller = createController({
         target,
         resizeTarget,
         source: analytic(),
         measureViewport: () => ({ width: size, height: size }),
         render: (frame) => frames.push(frame),
-        platform,
         onReset: () => { resets += 1; },
         onDispose: () => { disposals += 1; },
       });
@@ -486,42 +425,42 @@ describe('createController', () => {
       controller.dispose();
       expect(resets).toBe(2);
       expect(disposals).toBe(1);
-      const replacement = createController({ target, source: analytic(), measureViewport: viewport, render: () => undefined, platform });
+      const replacement = createController({ target, source: analytic(), measureViewport: viewport, render: () => undefined });
       replacement.dispose();
     });
 
     it('honors reduced motion and rejects duplicate targets until disposal', () => {
-      const platform = new FakePlatform();
-      platform.reduced = true;
+      const platform = mockBrowser();
+      platform.setReducedMotion(true);
       const target = {};
-      const frames: Frame<number>[] = [];
-      const controller = createController({ target, source: analytic(), measureViewport: viewport, render: (frame) => frames.push(frame), platform });
+      const frames: Frame<MotionSample>[] = [];
+      const controller = createController({ target, source: analytic(), measureViewport: viewport, render: (frame) => frames.push(frame) });
       expect(frames).toHaveLength(1);
       expect(platform.requests).toBe(0);
-      expect(() => createController({ target, source: analytic(), measureViewport: viewport, render: () => undefined, platform })).toThrow(/already owns/);
+      expect(() => createController({ target, source: analytic(), measureViewport: viewport, render: () => undefined })).toThrow(/already owns/);
       controller.dispose();
     });
 
     it('rejects concurrent controllers for one stateful source and releases it on disposal', () => {
-      const platform = new FakePlatform();
+      mockClock();
       let state = 0;
-      const source: StatefulMotionSource<number> = {
+      const source: StatefulMotion = {
         kind: 'stateful', bounds,
         step: () => { state += 1; },
-        snapshot: () => ({ state, pose: { x: state, y: 0 } }),
+        snapshot: () => ({ x: state, y: 0 }),
         reset: () => { state = 0; },
       };
-      const controller = createController({ target: {}, source, measureViewport: viewport, render: () => undefined, platform });
-      expect(() => createController({ target: {}, source, measureViewport: viewport, render: () => undefined, platform })).toThrow(/stateful motion source/);
+      const controller = createController({ target: {}, source, measureViewport: viewport, render: () => undefined });
+      expect(() => createController({ target: {}, source, measureViewport: viewport, render: () => undefined })).toThrow(/stateful motion source/);
       controller.dispose();
-      const replacement = createController({ target: {}, source, measureViewport: viewport, render: () => undefined, platform });
+      const replacement = createController({ target: {}, source, measureViewport: viewport, render: () => undefined });
       replacement.dispose();
     });
 
     it('faults one throwing controller without freezing healthy controllers', () => {
-      const platform = new FakePlatform();
-      const healthyFrames: Frame<number>[] = [];
-      const healthy = createController({ target: {}, source: analytic(), measureViewport: viewport, render: (frame) => healthyFrames.push(frame), platform });
+      const platform = mockClock();
+      const healthyFrames: Frame<MotionSample>[] = [];
+      const healthy = createController({ target: {}, source: analytic(), measureViewport: viewport, render: (frame) => healthyFrames.push(frame) });
       const faultyTarget = {};
       const faulty = createController({
         target: faultyTarget,
@@ -530,7 +469,6 @@ describe('createController', () => {
         render: (frame) => {
           if (frame.elapsedSeconds > 0) throw new Error('render failed');
         },
-        platform,
       });
 
       platform.fire(0);
@@ -538,7 +476,7 @@ describe('createController', () => {
       expect(healthyFrames.at(-1)?.elapsedSeconds).toBeCloseTo(0.01, 8);
       expect(() => platform.fire(20)).not.toThrow();
       expect(healthyFrames.at(-1)?.elapsedSeconds).toBeCloseTo(0.02, 8);
-      const replacement = createController({ target: faultyTarget, source: analytic(), measureViewport: viewport, render: () => undefined, platform });
+      const replacement = createController({ target: faultyTarget, source: analytic(), measureViewport: viewport, render: () => undefined });
       replacement.dispose();
 
       healthy.dispose();
@@ -546,21 +484,20 @@ describe('createController', () => {
     });
 
     it('releases reservations and observer hooks when setup fails', () => {
-      const platform = new FakePlatform();
+      const platform = mockBrowser();
       const target = {};
       expect(() => createController({
         target,
         source: analytic(),
         measureViewport: viewport,
         render: () => { throw new Error('renderer failed'); },
-        platform,
       })).toThrow(/renderer failed/);
       expect(platform.resizeCallbacks.has(target)).toBe(false);
-      const replacement = createController({ target, source: analytic(), measureViewport: viewport, render: () => undefined, platform });
+      const replacement = createController({ target, source: analytic(), measureViewport: viewport, render: () => undefined });
       replacement.dispose();
 
-      const failingSource: AnalyticMotionSource<number> = { ...analytic(), sample: () => { throw new Error('sample failed'); } };
-      expect(() => createController({ target: {}, source: failingSource, measureViewport: viewport, render: () => undefined, platform })).toThrow(/sample failed/);
+      const failingSource: AnalyticMotion = { ...analytic(), sample: () => { throw new Error('sample failed'); } };
+      expect(() => createController({ target: {}, source: failingSource, measureViewport: viewport, render: () => undefined })).toThrow(/sample failed/);
     });
   });
 });
