@@ -9,7 +9,7 @@ const mimeTypes: Record<string, string> = {
   '.svg': 'image/svg+xml',
 };
 
-/** Serve the built example and library for browser tests and preview capture. */
+/** Serve the built site and library for browser tests and preview capture. */
 export async function startBrowserServer(port = 0) {
   const server = createServer(async (request, response) => {
     try {
@@ -25,10 +25,11 @@ export async function startBrowserServer(port = 0) {
       }
       const library = pathname.startsWith('/lib/');
       const root = resolve(library ? 'dist' : 'build');
-      const demoMount = '/oscillate-wildly/';
-      const mount = library ? '/lib/' : pathname.startsWith(demoMount) ? demoMount : '/';
+      const projectMount = '/oscillate-wildly/';
+      const mount = library ? '/lib/' : pathname.startsWith(projectMount) ? projectMount : '/';
       const relative = pathname.slice(mount.length);
-      const file = resolve(root, library ? relative : relative || 'index.html');
+      const filePath = !library && pathname.endsWith('/') ? `${relative}index.html` : relative;
+      const file = resolve(root, filePath);
       if (!file.startsWith(`${root}${sep}`)) {
         response.writeHead(403).end();
         return;

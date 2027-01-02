@@ -1,5 +1,5 @@
 import { expect, test } from '@rstest/core';
-import { orbitCamera } from '../../../examples/orbitCamera';
+import { orbitCamera } from '../../../site/orbitCamera';
 import { validateOrthographicCamera, type OrthographicCamera } from '../../../src/core';
 
 const bounds = { minX: -2, maxX: 2, minY: -1, maxY: 1 };

@@ -34,8 +34,8 @@ jobs:
       - name: Check project
         run: pnpm typecheck
 
-      - name: Build demo
-        run: pnpm build:demo
+      - name: Build playground and documentation
+        run: pnpm build:site
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5

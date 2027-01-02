@@ -98,14 +98,14 @@
   },
   "scripts": {
     "build": "rslib build",
-    "build:demo": "rsbuild build",
+    "build:site": "rsbuild build",
     "prepack": "pnpm build",
     "dev": "rsbuild dev",
     "preview": "rsbuild preview",
     "test": "rstest",
-    "test:browser": "pnpm build && pnpm build:demo && playwright test",
+    "test:browser": "pnpm build && pnpm build:site && playwright test",
     "test:list": "rstest list && playwright test --list",
-    "preview:capture": "pnpm build && pnpm build:demo && tsx scripts/preview.ts",
+    "preview:capture": "pnpm build && pnpm build:site && tsx scripts/preview.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
@@ -113,7 +113,10 @@
     "@rslib/core": "^1.0.2",
     "@rstest/core": "^0.12.2",
     "@types/node": "^20.19.43",
+    "github-slugger": "^2.0.0",
+    "marked": "^17.0.6",
     "playwright": "^1.55.0",
+    "shiki": "3.20.0",
     "tsx": "^4.23.15",
     "typescript": "^5.9.2"
   }

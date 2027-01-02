@@ -1,19 +1,18 @@
 # Tests
 
 Tests are organized by the behavior they protect and the environment needed to
-observe it. Executable cases use `*.test.ts`; fixtures and development utilities
-do not. The library and example source are unchanged by this organization.
+observe it. Only executable cases use `*.test.ts`.
 
 ## Find and run a behavior
 
-Run these commands from the repository root after `pnpm install`:
+Run these commands from the repository root after `pnpm install`.
 
 ```sh
 pnpm test:list                         # list unit and browser case names
 pnpm test                             # unit tests
 pnpm test tests/unit/runtime           # one unit area
 pnpm test --testNamePattern 'pause'     # unit cases matching a behavior
-pnpm test:browser                      # build the library/example and test Chromium
+pnpm test:browser                      # build the library/site and test Chromium
 pnpm test:browser --grep 'context'      # build and run matching browser cases
 pnpm typecheck                        # type-check tests, fixtures, scripts and source
 ```
@@ -33,16 +32,29 @@ failures retain traces and screenshots in `test-results/`.
 | `unit/runtime/` | Time, scheduling, pause preferences, ownership, fault cleanup, marker scale and bounded history. Controlled clocks make state transitions deterministic. |
 | `unit/canvas/`, `unit/dom/`, `unit/svg/` | Adapter ownership, coordinate mapping, drawing commands and helper lifecycles. Fixtures record effects at the adapter boundary. |
 | `unit/webgl/` | Option validation, retained geometry, bounded allocations/uploads, lifecycle and cleanup. Recording GL fixtures check these contracts; they do not establish shader or pixel correctness. |
-| `unit/examples/` | Camera input calculations that can be checked independently of browser event delivery. |
-| `browser/playground/` | User interactions and example wiring: keyboard activation, settings, rejected edits, animation preferences and real pointer input. |
+| `unit/site/` | Camera input calculations that can be checked independently of browser event delivery. |
+| `browser/pages.test.ts` | Site navigation, assets and theme preferences under both local and GitHub Pages paths. |
+| `browser/playground/` | Playground controls, keyboard navigation, validation, motion preferences and pointer input. |
 | `browser/renderers/` | Real layout, clipping, raster output, depth, lighting, paint and context recovery that recording fixtures cannot establish. |
 
 Rstest discovers only `tests/unit/**/*.test.ts`. Playwright discovers only
 `tests/browser/**/*.test.ts`, creates a fresh page/context for each case and
-starts a local server for the built library and example. Browser cases can run
+starts a local server for the built library and site. Browser cases can run
 independently; they must not rely on another case selecting controls or drawing
 geometry first. Unexpected browser exceptions and failed asset responses fail
 the case through the shared fixture.
+
+## Check consumer types
+
+`pnpm typecheck` checks the motion unions and callback contracts in
+[`types/consumer.ts`](./types/consumer.ts). Also check declaration emission
+when changing public types. This catches inferred exports that rely on private
+library types, which a no-emit check can miss.
+
+```sh
+pnpm exec tsc --strict --module esnext --moduleResolution bundler --target es2022 \
+  --skipLibCheck --declaration --emitDeclarationOnly --outDir tmp/consumer-types tests/types/consumer.ts
+```
 
 ## Keep a test when its failure matters
 
@@ -65,7 +77,7 @@ does not identify the scenario. Before removing coverage, identify the remaining
 case that protects its distinct contract, or explain why that contract is no
 longer required. Passing counts alone do not measure the suite's value.
 
-## Capture example previews
+## Capture playground previews
 
 ```sh
 pnpm preview:capture /tmp/oscillate-preview

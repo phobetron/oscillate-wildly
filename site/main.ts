@@ -31,6 +31,7 @@ import { orbitCamera } from './orbitCamera';
 
 import { clearFieldError, setFieldError } from './ui/fields';
 import { syncRanges } from './ui/slider';
+import { bindHeader } from './header/navigation';
 import { bindUI } from './ui';
 import './styles.css';
 
@@ -119,6 +120,7 @@ const required = <ElementType extends Element>(selector: string): ElementType =>
   return element;
 };
 
+bindHeader();
 bindUI();
 
 const motionSelect = required<HTMLSelectElement>('#motion');

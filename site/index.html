@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en" data-theme-key="oscillate-wildly:theme">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#ffffff" />
+    <script src="./theme.js"></script>
+    <title>Oscillate Wildly — Oscillators, curves, and attractors</title>
+  </head>
+  <body>
+    <%= header %>
+    <main id="content" tabindex="-1">
+      <div class="page">
+        <header>
+          <h1>Playground</h1>
+          <p class="intro">Explore parametric curves, oscillators, and attractors across four renderers. Use WebGL to orbit any motion in 3D, with optional lighting for retained geometry.</p>
+        </header>
+        <div class="tabs" role="tablist" aria-label="Renderer">
+          <button id="tab-webgl" type="button" role="tab" data-renderer="webgl" aria-controls="panel-webgl" aria-selected="true" tabindex="0">WebGL</button>
+          <button id="tab-canvas" type="button" role="tab" data-renderer="canvas" aria-controls="panel-canvas" aria-selected="false" tabindex="-1">Canvas 2D</button>
+          <button id="tab-dom" type="button" role="tab" data-renderer="dom" aria-controls="panel-dom" aria-selected="false" tabindex="-1">DOM</button>
+          <button id="tab-svg" type="button" role="tab" data-renderer="svg" aria-controls="panel-svg" aria-selected="false" tabindex="-1">SVG</button>
+        </div>
+        <section id="panel-webgl" class="renderer-panel" role="tabpanel" aria-labelledby="tab-webgl">
+          <div class="demo-layout">
+            <div class="preview">
+              <section class="stage-shell" aria-label="WebGL animation output">
+                <canvas id="webgl-stage" class="stage" width="1280" height="720" aria-label="WebGL animation" aria-describedby="webgl-note"></canvas>
+              </section>
+              <div data-preview-slot>
+                <section id="preview-controls" class="preview-controls" aria-label="Preview and page controls">
+                  <div class="actions" role="group" aria-label="Preview and playback">
+                    <button class="button" id="pause" type="button" aria-describedby="playback-note">Pause</button>
+                    <button class="button" data-variant="outline" id="reset" type="button" aria-describedby="playback-note">Reset</button>
+                    <button class="button" data-variant="outline" id="clear-drawing" type="button" aria-describedby="playback-note" data-renderers="webgl">Clear drawing</button>
+                    <label class="frame-rate-cap">Frame rate cap
+                      <select id="fps">
+                        <option value="" selected>Uncapped</option>
+                        <option value="15">15 fps</option>
+                        <option value="30">30 fps</option>
+                        <option value="60">60 fps</option>
+                      </select>
+                    </label>
+                    <button class="button" data-variant="ghost" id="defaults" type="button">Restore playground defaults</button>
+                  </div>
+                  <p id="playback-note" class="control-note" role="status" hidden></p>
+                  <p id="webgl-frame" class="frame-readout" hidden>
+                    Elapsed <output aria-live="off" id="webgl-time">0.000</output> s ·
+                    Marker-size scale <output aria-live="off" id="webgl-size-scale">1.00</output> ·
+                    Visibility depth <output aria-live="off" id="webgl-depth">0.500</output> (near 0, far 1)
+                  </p>
+                  <p id="status" class="status" aria-live="polite"></p>
+                </section>
+              </div>
+            </div>
+            <div data-settings-slot>
+              <section id="library-settings" class="settings" aria-label="Library configuration">
+                <details id="motion-config" open>
+                  <summary id="motion-config-heading">Motion source</summary>
+                  <fieldset aria-labelledby="motion-config-heading">
+                    <label>Motion
+                      <select id="motion">
+                        <optgroup label="True 3D">
+                          <option value="ellipse">Ellipse</option><option value="helix" selected>Helix</option><option value="lissajous">Lissajous</option><option value="lorenz">Lorenz</option><option value="rose">Rose</option><option value="vander-pol">Van der Pol</option>
+                        </optgroup>
+                        <optgroup label="Phase space">
+                          <option value="duffing">Duffing</option>
+                        </optgroup>
+                      </select>
+                    </label>
+                    <div id="parameter-controls" class="field-grid"></div>
+                  </fieldset>
+                </details>
+                <details id="projection-config">
+                  <summary id="projection-config-heading">Projection and framing</summary>
+                  <fieldset aria-labelledby="projection-config-heading">
+                    <label id="coordinates-control" data-renderers="webgl">Coordinates
+                      <select id="webgl-view" aria-describedby="webgl-note"><option value="spatial">3D coordinates</option><option value="planar">Planar</option></select>
+                    </label>
+                    <label>Fit
+                      <select id="fit"><option value="contain">Contain</option><option value="cover">Cover</option><option value="stretch">Stretch</option></select>
+                    </label>
+                    <div class="range">
+                      <label for="zoom">Zoom</label>
+                      <output id="zoom-value" for="zoom">1.0×</output>
+                      <input id="zoom" type="range" min="0.5" max="1.5" value="1" step="0.1" />
+                    </div>
+                    <div class="range">
+                      <label for="offset-x">Horizontal position</label>
+                      <output id="offset-x-value" for="offset-x">0%</output>
+                      <input id="offset-x" type="range" min="-1" max="1" value="0" step="0.05" />
+                    </div>
+                    <div class="range">
+                      <label for="offset-y">Vertical position</label>
+                      <output id="offset-y-value" for="offset-y">0%</output>
+                      <input id="offset-y" type="range" min="-1" max="1" value="0" step="0.05" />
+                    </div>
+                    <label><input id="custom-bounds" type="checkbox" /> Override the current view’s bounds</label>
+                    <div class="field-grid" data-field-row>
+                      <label>Min X <input id="min-x" type="number" step="any" required disabled /></label>
+                      <label>Max X <input id="max-x" type="number" step="any" required disabled /></label>
+                    </div>
+                    <div class="field-grid" data-field-row>
+                      <label>Min Y <input id="min-y" type="number" step="any" required disabled /></label>
+                      <label>Max Y <input id="max-y" type="number" step="any" required disabled /></label>
+                    </div>
+                  </fieldset>
+                </details>
+                <details id="marker-config">
+                  <summary id="marker-config-heading">Marker</summary>
+                  <fieldset aria-labelledby="marker-config-heading">
+                    <label>Marker color <input id="marker-color" type="color" /></label>
+                    <div class="range">
+                      <label for="marker-size">Marker radius</label>
+                      <output id="marker-size-value" for="marker-size">9 px</output>
+                      <input id="marker-size" type="range" min="3" max="24" value="9" step="1" />
+                    </div>
+                    <label><input id="flat-marker-scale" type="checkbox" aria-describedby="marker-scale-note" /> Constant marker size</label>
+                    <label>Depth strength <input id="depth-strength" type="number" min="0" step="any" value="1" required aria-describedby="marker-scale-note" /></label>
+                    <label><input id="clamp-marker-scale" type="checkbox" /> Clamp marker scale</label>
+                    <div class="field-grid" data-field-row>
+                      <label>Minimum marker scale <input id="min-marker-scale" type="number" min="0" step="any" value="0.25" required disabled aria-describedby="marker-scale-note" /></label>
+                      <label>Maximum marker scale <input id="max-marker-scale" type="number" min="0" step="any" value="1" required disabled aria-describedby="marker-scale-note" /></label>
+                    </div>
+                    <p id="marker-scale-note" class="control-note">Constant marker size uses the base radius. Depth strength varies size around that radius. In 3D, size follows the camera direction. Optional clamps bound the size multiplier.</p>
+                    <label id="marker-shape-control" data-renderers="webgl">Marker shape
+                      <select id="webgl-shape"><option value="circle" selected>Circle</option><option value="square">Square</option></select>
+                    </label>
+                  </fieldset>
+                </details>
+                <details id="history-config">
+                  <summary id="history-config-heading">Drawing history</summary>
+                  <fieldset aria-labelledby="history-config-heading">
+                    <div class="history-modes" role="radiogroup" aria-labelledby="history-config-heading" data-renderers="webgl">
+                      <label><input id="webgl-current" type="radio" name="webgl-history" value="current" checked /> Current marker only</label>
+                      <label><input id="webgl-trail" type="radio" name="webgl-history" value="trail" /> Show trail</label>
+                      <label><input id="webgl-accumulate" type="radio" name="webgl-history" value="accumulate" /> Accumulate drawing</label>
+                      <label><input id="webgl-paint" type="radio" name="webgl-history" value="paint" /> Paint ribbon</label>
+                    </div>
+                    <label data-renderers="canvas svg" hidden><input id="show-trail" type="checkbox" /> Show trail</label>
+                    <label id="trail-length-control">Tail length (samples) <input id="trail-length" type="number" min="1" step="1" value="128" required disabled aria-describedby="visual-note" /></label>
+                    <label id="path-control" data-renderers="canvas svg" data-analytic-only hidden><input id="show-path" type="checkbox" /> Show full path</label>
+                    <label id="paint-initial-steps-control" data-renderers="webgl" hidden>Initial steps <input id="paint-initial-steps" type="number" min="0" max="120000" step="1" value="0" required disabled aria-describedby="visual-note" /></label>
+                    <label id="paint-limit-behavior-control" data-renderers="webgl" hidden>At sample limit
+                      <select id="paint-limit-behavior"><option value="pause" selected>Pause</option><option value="trim-oldest">Trim oldest</option></select>
+                    </label>
+                    <label data-renderers="webgl">Retained samples / paint limit <input id="accumulation-length" type="number" min="1" step="1" value="12000" required disabled aria-describedby="webgl-note" /></label>
+                    <p id="visual-note" class="control-note">Trails are available for Canvas, SVG, and WebGL. Full paths require a periodic motion on Canvas or SVG.</p>
+                  </fieldset>
+                </details>
+                <details id="camera-config" data-renderers="webgl" hidden>
+                  <summary id="camera-config-heading">Camera</summary>
+                  <fieldset aria-labelledby="camera-config-heading">
+                    <label id="camera-preset-control" data-spatial-only hidden>Camera preset
+                      <select id="webgl-camera"><option value="custom" disabled>Dragged view</option><option value="front">Front</option><option value="oblique" selected>Oblique</option></select>
+                    </label>
+                    <p id="webgl-note" class="control-note">Choose WebGL for 3D Ellipse, Lissajous, Helix, Lorenz, or Duffing phase space.</p>
+                  </fieldset>
+                </details>
+                <details id="shading-config" data-renderers="webgl" data-spatial-only hidden>
+                  <summary id="shading-config-heading">Shading</summary>
+                  <fieldset aria-labelledby="shading-config-heading">
+                    <label><input id="webgl-lighting" type="checkbox" /> Lighting</label>
+                  </fieldset>
+                </details>
+                <details id="host-viewport-config" data-renderers="dom svg" hidden>
+                  <summary id="host-viewport-config-heading">Viewport styling</summary>
+                  <fieldset aria-labelledby="host-viewport-config-heading">
+                    <label>Overflow
+                      <select id="overflow"><option value="clip" selected>Clip</option><option value="visible">Visible</option></select>
+                    </label>
+                    <p id="overflow-note" class="control-note">Canvas pixels always clip to its bitmap.</p>
+                  </fieldset>
+                </details>
+              </section>
+            </div>
+          </div>
+        </section>
+        <section id="panel-canvas" class="renderer-panel" role="tabpanel" aria-labelledby="tab-canvas" hidden>
+          <div class="demo-layout">
+            <div class="preview">
+              <section class="stage-shell" aria-label="Canvas animation output">
+                <canvas id="canvas-stage" class="stage" width="1280" height="720" aria-label="Canvas animation" hidden></canvas>
+              </section>
+              <div data-preview-slot></div>
+            </div>
+            <div data-settings-slot></div>
+          </div>
+        </section>
+        <section id="panel-dom" class="renderer-panel" role="tabpanel" aria-labelledby="tab-dom" hidden>
+          <div class="demo-layout">
+            <div class="preview">
+              <section class="stage-shell" aria-label="DOM animation output">
+                <div id="dom-stage" class="stage dom-stage" aria-label="DOM animation" hidden><div id="dom-marker" class="dom-marker" aria-hidden="true"></div></div>
+              </section>
+              <div data-preview-slot></div>
+            </div>
+            <div data-settings-slot></div>
+          </div>
+        </section>
+        <section id="panel-svg" class="renderer-panel" role="tabpanel" aria-labelledby="tab-svg" hidden>
+          <div class="demo-layout">
+            <div class="preview">
+              <section class="stage-shell" aria-label="SVG animation output">
+                <svg id="svg-stage" class="stage svg-stage" viewBox="0 0 1280 720" role="img" aria-label="SVG animation" hidden><path id="svg-full-path" /><path id="svg-trail" /><g id="svg-marker"><circle r="13"></circle></g></svg>
+              </section>
+              <div data-preview-slot></div>
+            </div>
+            <div data-settings-slot></div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

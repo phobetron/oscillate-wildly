@@ -1,0 +1,30 @@
+@import "./ui/index.css";
+@import "./header/styles.css";
+@import "./stage.css";
+
+main:focus { outline: none; }
+.page { padding-block-start: 1.5rem; }
+.page h1 { margin: 0; font-size: var(--text-2xl); line-height: var(--leading-tight); font-weight: 600; }
+
+/* Leave the same space for sticky content as the header enters and exits. */
+.preview { inset-block-start: calc(var(--header-offset) + 1rem); }
+@container (width < 57rem) {
+  .stage-shell { inset-block-start: var(--header-offset); }
+}
+@media (width < 57rem) {
+  :root { scroll-padding-block-start: calc(var(--site-header-height) + var(--compact-height) + 1rem); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .preview, .stage-shell { transition: inset-block-start 200ms ease-out; }
+}
+
+.renderer-panel { margin-block-start: 1.25rem; }
+.renderer-panel:focus-visible { outline: 3px solid var(--ring); outline-offset: 4px; }
+
+.history-modes { display: grid; gap: 0.5rem; }
+.frame-rate-cap { display: flex; flex-wrap: wrap; align-items: center; }
+.frame-rate-cap select { inline-size: auto; }
+#defaults { margin-inline-start: var(--defaults-margin, 0); }
+@container (min-width: 31rem) {
+  .actions { --defaults-margin: auto; }
+}
